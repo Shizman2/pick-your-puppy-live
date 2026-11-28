@@ -1,10 +1,13 @@
 import "./faq.css";
 import FaqAccordion, { type FaqCategoryEntry } from "./FaqAccordion";
 import { getFaqCategoriesWithItems } from "../../../lib/faq";
+import { buildPageMetadata } from "../../../lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "FAQ – ThePuppyPlugs.com",
-};
+  path: "/faq",
+  description: "Answers to common questions about buying a puppy from The Puppy Plugs: reserving, deposits, pickup, delivery, and our Puppy Finder service.",
+});
 
 // Fallback only - used if faq_categories/faq_items haven't been seeded
 // yet in Supabase, so the page never ships blank. Once real rows exist,

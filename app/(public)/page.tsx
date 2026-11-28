@@ -7,8 +7,17 @@ import BundleSection from "../../components/public-site/BundleSection";
 import PlacementSlot from "../../components/public-site/PlacementSlot";
 import PlacementPreviewOverlay from "../../components/public-site/PlacementPreviewOverlay";
 import TrackedLink from "../../components/public/TrackedLink";
+import { buildPageMetadata, OG_IMAGES, staticOgImage } from "../../lib/seo";
 
 export const revalidate = 60;
+
+export const metadata = buildPageMetadata({
+  title: "ThePuppyPlugs.com – Find the Puppy You'll Love",
+  path: "/",
+  description:
+    "Find your perfect small-breed puppy with The Puppy Plugs. Browse our available puppies or let our Puppy Finder service find the right puppy for you.",
+  ...staticOgImage(OG_IMAGES.homepage),
+});
 
 /**
  * Highlights "Better Way" in blue within the hero headline, matching the

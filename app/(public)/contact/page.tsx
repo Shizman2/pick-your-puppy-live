@@ -1,9 +1,12 @@
 import "./contact.css";
 import { getContentBlocksForPage } from "../../../lib/content";
+import { buildPageMetadata } from "../../../lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Contact – ThePuppyPlugs.com",
-};
+  path: "/contact",
+  description: "Questions about a puppy or our Puppy Finder service? Contact The Puppy Plugs by phone, text, or email.",
+});
 
 const FALLBACK: Record<string, string> = {
   phone: "(555) 123-4567",

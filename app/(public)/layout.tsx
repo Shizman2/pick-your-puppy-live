@@ -2,6 +2,8 @@ import "../../styles/public-tokens.css";
 import PublicShell from "../../components/public-site/PublicShell";
 import { Nunito, Caveat } from "next/font/google";
 import Script from "next/script";
+import type { Metadata } from "next";
+import { DEFAULT_DESCRIPTION, OG_IMAGES, SITE_NAME } from "../../lib/seo";
 
 const nunito = Nunito({
   subsets: ["latin"],
@@ -19,8 +21,24 @@ const caveat = Caveat({
   variable: "--pp-font-cursive",
 });
 
-export const metadata = {
+// Fallback for any public page without its own metadata. No og:url here
+// on purpose: an inherited URL would point shares at the wrong page.
+export const metadata: Metadata = {
   title: "ThePuppyPlugs.com – Find the Puppy You'll Love",
+  description: DEFAULT_DESCRIPTION,
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    title: "ThePuppyPlugs.com – Find the Puppy You'll Love",
+    description: DEFAULT_DESCRIPTION,
+    images: [{ url: OG_IMAGES.homepage, width: 1200, height: 630 }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "ThePuppyPlugs.com – Find the Puppy You'll Love",
+    description: DEFAULT_DESCRIPTION,
+    images: [OG_IMAGES.homepage],
+  },
 };
 
 export default function PublicLayout({ children }: { children: React.ReactNode }) {

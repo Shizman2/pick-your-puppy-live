@@ -4,12 +4,21 @@ import { getProposalByToken, createPuppyFinderReadClient } from "../../../../../
 import ResultsHeader from "./ResultsHeader";
 import ProcessSteps from "./ProcessSteps";
 import OptionRow from "./OptionRow";
+import { buildPageMetadata, OG_IMAGES, staticOgImage } from "../../../../../lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+// Private, per-customer page reached by a secret access token. Metadata is
+// fully static: no customer name, no proposal details, and no URL (the
+// token is the access key, so it never goes into canonical / og:url).
+// Kept out of search engines entirely.
+export const metadata = buildPageMetadata({
   title: "Your Puppy Finder Results - ThePuppyPlugs.com",
-};
+  description: "Your private Puppy Finder results from The Puppy Plugs.",
+  path: null,
+  ...staticOgImage(OG_IMAGES.puppyFinder),
+  robots: { index: false, follow: false, googleBot: { index: false, follow: false } },
+});
 
 export default async function PuppyFinderResultsPage({ params }: { params: { token: string } }) {
   const proposal = await getProposalByToken(params.token);

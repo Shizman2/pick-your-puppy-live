@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { notFound } from "next/navigation";
 import "./detail.css";
 import "../../../../components/public-site/shareButtons.css";
@@ -17,6 +18,7 @@ import ShareButtons from "../../../../components/public-site/ShareButtons";
 import BundleSection from "../../../../components/public-site/BundleSection";
 import PlacementSlot from "../../../../components/public-site/PlacementSlot";
 import PlacementPreviewOverlay from "../../../../components/public-site/PlacementPreviewOverlay";
+import { buildPuppyMetadata, buildPageMetadata } from "../../../../lib/seo";
 
 export const revalidate = 60;
 
@@ -25,6 +27,17 @@ export const revalidate = 60;
 // rather than falling back to full per-request SSR.
 export async function generateStaticParams() {
   return [];
+}
+
+// One DB read per render, shared by generateMetadata and the page.
+const getPuppy = cache(getPuppyBySlug);
+
+// Server-rendered OG/Twitter tags: the puppy's own name, breed, primary
+// photo, description and canonical listing URL.
+export async function generateMetadata({ params }: { params: { slug: string } }) {
+  const puppy = await getPuppy(params.slug);
+  if (!puppy) return buildPageMetadata({ title: "Puppy Not Found – ThePuppyPlugs.com", path: "/puppies" });
+  return buildPuppyMetadata(puppy);
 }
 
 const STATUS_COLOR: Record<string, string> = {
@@ -44,7 +57,7 @@ const MARKETING_BADGE_COLOR: Record<string, string> = {
 };
 
 export default async function PuppyDetailPage({ params }: { params: { slug: string } }) {
-  const puppy = await getPuppyBySlug(params.slug);
+  const puppy = await getPuppy(params.slug);
   if (!puppy) notFound();
 
   const [favoritesCount, breedProfile, sellerPhone, viewCount] = await Promise.all([

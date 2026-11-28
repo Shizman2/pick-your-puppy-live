@@ -5,10 +5,14 @@ import PlacementSlot from "../../../components/public-site/PlacementSlot";
 import PlacementPreviewOverlay from "../../../components/public-site/PlacementPreviewOverlay";
 import ShareButtons from "../../../components/public-site/ShareButtons";
 import { getContentBlocksForPage } from "../../../lib/content";
+import { buildPageMetadata, OG_IMAGES, staticOgImage } from "../../../lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Puppy Finder Concierge – ThePuppyPlugs.com",
-};
+  path: "/puppy-finder",
+  description: "Tell us what you're looking for, and we'll find 3 to 4 matching puppies for you to choose from. Pickup and delivery options are available.",
+  ...staticOgImage(OG_IMAGES.puppyFinder),
+});
 
 function PersonIcon({ size = 22 }: { size?: number }) {
   return (

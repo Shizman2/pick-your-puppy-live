@@ -1,9 +1,11 @@
 import "./thank-you.css";
 import ShareButtons from "./ShareButtons";
+import { buildPageMetadata } from "../../../lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Thank You – ThePuppyPlugs.com",
-};
+  path: "/thank-you",
+});
 
 export default function ThankYouPage() {
   return (

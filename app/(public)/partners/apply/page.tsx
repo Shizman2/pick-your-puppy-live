@@ -7,10 +7,14 @@ import PartnerWhyUs from "../../../../components/partners/PartnerWhyUs";
 import PartnerHowYouEarn from "../../../../components/partners/PartnerHowYouEarn";
 import PartnerFaq from "../../../../components/partners/PartnerFaq";
 import PartnerFooter from "../../../../components/partners/PartnerFooter";
+import { buildPageMetadata, OG_IMAGES, staticOgImage } from "../../../../lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Partner Program – ThePuppyPlugs.com",
-};
+  path: "/partners/apply",
+  description: "Love puppies? Earn by sharing them. Join The Puppy Plugs Affiliate Partner Program: share your unique link, and when a puppy is purchased through it, you earn a commission.",
+  ...staticOgImage(OG_IMAGES.affiliatePartner),
+});
 
 export default function PartnersApplyPage() {
   return (

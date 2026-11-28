@@ -5,12 +5,15 @@ import PuppyGrid from "./PuppyGrid";
 import RecentlySoldSection from "../../../components/public-site/RecentlySoldSection";
 import ShareButtons from "../../../components/public-site/ShareButtons";
 import TrackedLink from "../../../components/public/TrackedLink";
+import { buildPageMetadata } from "../../../lib/seo";
 
 export const revalidate = 60;
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Available Puppies – ThePuppyPlugs.com",
-};
+  path: "/puppies",
+  description: "Browse puppies available now at The Puppy Plugs. See photos, age, and price for every puppy, and contact us about the one you love.",
+});
 
 export default async function PuppiesPage() {
   // Sold puppies never enter the active grid (or its search/filters/count);

@@ -1,9 +1,11 @@
 import "./sms-opt-in.css";
 import SmsOptInForm from "./SmsOptInForm";
+import { buildPageMetadata } from "../../../lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "SMS Text Message Opt-In – ThePuppyPlugs.com",
-};
+  path: "/sms-opt-in",
+});
 
 /**
  * Permanent, publicly-accessible A2P 10DLC compliance/reviewer page.

@@ -5,6 +5,7 @@ import { getPuppyBySlug, getPuppyViewsLast24h } from "../../../../../lib/public-
 import { getSellerPhoneNumber } from "../../../../../lib/content";
 import { STATUS_DISPLAY_LABEL, isReservedStatus } from "../../../../../lib/puppyTypes";
 import PuppyContactPanel from "./PuppyContactPanel";
+import { buildPuppyMetadata } from "../../../../../lib/seo";
 
 export const revalidate = 60;
 
@@ -15,8 +16,11 @@ export async function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: { slug: string } }) {
   const puppy = await getPuppyBySlug(params.slug);
+  if (!puppy) return { title: "ThePuppyPlugs.com", robots: { index: false } };
+  // Shares of this page still show the puppy's own photo; the canonical
+  // points at the listing itself, since this page stays noindex.
   return {
-    title: puppy ? `Contact Us About ${puppy.name || puppy.breed} – ThePuppyPlugs.com` : "ThePuppyPlugs.com",
+    ...buildPuppyMetadata(puppy, { title: `Contact Us About ${puppy.name || puppy.breed} – ThePuppyPlugs.com` }),
     robots: { index: false },
   };
 }

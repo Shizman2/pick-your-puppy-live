@@ -1,9 +1,11 @@
 import "../../../components/public-site/legal.css";
 import LegalAccordion, { type LegalSection } from "../../../components/public-site/LegalAccordion";
+import { buildPageMetadata } from "../../../lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "Privacy Policy – ThePuppyPlugs.com",
-};
+  path: "/privacy",
+});
 
 // Locked legal copy - transcribed verbatim, not rewritten/summarized.
 const SECTIONS: LegalSection[] = [

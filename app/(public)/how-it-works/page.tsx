@@ -1,10 +1,13 @@
 import "./how-it-works.css";
 import "../../../components/public-site/shareButtons.css";
 import ShareButtons from "../../../components/public-site/ShareButtons";
+import { buildPageMetadata } from "../../../lib/seo";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "How It Works – ThePuppyPlugs.com",
-};
+  path: "/how-it-works",
+  description: "See how finding your new puppy works with The Puppy Plugs, from choosing your puppy to pickup or delivery.",
+});
 
 function ClipboardIcon({ color }: { color: string }) {
   return (
