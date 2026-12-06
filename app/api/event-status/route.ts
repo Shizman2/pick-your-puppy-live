@@ -3,6 +3,9 @@ import { createAdminClient } from "../../../lib/supabase/admin";
 import { getEventState } from "../../../lib/eventTime";
 
 export const dynamic = "force-dynamic";
+// force-dynamic alone does not stop Next 14 from caching the Supabase read
+// (it was cached for a year, serving stale event data incl. the live link).
+export const fetchCache = "force-no-store";
 
 /**
  * The slug comes from the requesting page's own URL (see

@@ -6,6 +6,9 @@ import { formatShowDate, formatShowTime } from "../../../lib/formatEventDateTime
 import { notFound } from "next/navigation";
 
 export const dynamic = "force-dynamic";
+// force-dynamic alone does not stop Next 14 from caching the Supabase read
+// (it was cached for a year, serving stale event data incl. the live link).
+export const fetchCache = "force-no-store";
 
 const VALID_PREVIEW_STATES: EventState[] = ["scheduled", "countdown", "live"];
 
