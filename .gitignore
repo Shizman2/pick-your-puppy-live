@@ -2,3 +2,7 @@ node_modules
 .next
 .env.local
 .env*.local
+
+# Archived GHL page snapshots: reference only, they contain GHL account
+# identifiers. Backup kept outside the repo (see pypl-landing/README.md).
+pypl-landing/ghl-live-snapshot/

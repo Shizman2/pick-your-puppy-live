@@ -15,7 +15,11 @@ subscription lapsed. They are served by this app as standalone documents
   - `webinar-page.html`: the custom code of the live "/" page (byte-identical to the live page, checked 2026-12-06)
   - `start-page.html`: the "/start" custom code, before the analytics script was added
   - `start-page-live.html`: the "/start" custom code as live, including the Puppy Plugs analytics script. This is the version that is served.
-- `ghl-live-snapshot/`: the full HTML that GHL served for both pages on 2026-12-06, kept for reference.
+- The full HTML that GHL served for both pages on 2026-12-06 is kept outside
+  the repo, in `Desktop/Pick Your Puppy Live/ghl-archive-2026-12-06/`. It's
+  reference only and not tracked by Git, because it contains GHL account
+  identifiers that Netlify's secrets scanner flags. `ghl-live-snapshot/` is
+  in `.gitignore`.
 - `embed.mjs`: copies `original/` into `lib/pypl-landing/sources.generated.ts`, so the pages are bundled with the server code.
 
 ## Where the edits are
