@@ -65,9 +65,15 @@ export default async function ShowPage({
     notFound();
   }
 
+  // The full row goes to a client component, so everything in it is sent
+  // to the browser. Strip the live-show link from it; the link only
+  // reaches the page through initialLiveShowLink / /api/event-status once
+  // the show is actually live.
+  const publicEvent = { ...event, live_show_link: null };
+
   return (
     <ShowPageClient
-      event={event}
+      event={publicEvent}
       initialState={state}
       showAt={event.show_at}
       showDateDisplay={formatShowDate(event.show_at, event.show_timezone)}
