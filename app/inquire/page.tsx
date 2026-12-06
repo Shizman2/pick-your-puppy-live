@@ -4,6 +4,9 @@ import { createAdminClient } from "../../lib/supabase/admin";
 import { formatShowDate, formatShowTime } from "../../lib/formatEventDateTime";
 
 export const dynamic = "force-dynamic";
+// force-dynamic alone does not stop Next 14 from caching the Supabase read
+// of the event date/status (cached for a year without this).
+export const fetchCache = "force-no-store";
 
 const VALID_TYPES = ["puppy_interest", "puppy_finder", "pypl", "general"];
 

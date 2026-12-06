@@ -4,9 +4,12 @@ import { renderWebinarPage } from "../../lib/pypl-landing/render";
 /**
  * Pick Your Puppy Live webinar landing page (recovered from GHL), served as
  * a standalone document. The date and countdown come from the events
- * record, refreshed at most once a minute like the homepage countdown.
+ * record, read on every request so event edits show up immediately
+ * without a deploy. fetchCache is needed too: in Next 14, force-dynamic
+ * alone still lets the Supabase read be cached indefinitely.
  */
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 export async function GET() {
   let showAt: string | null = null;
