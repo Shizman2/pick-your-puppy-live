@@ -119,7 +119,10 @@ export default function InquireForm({
     }
 
     try {
-      const res = await fetch("https://pyplcountdown.netlify.app/api/inquire", {
+      // Same-origin on purpose: this form is served by this app on every
+      // host (thepuppyplugs.com, pyplcountdown.netlify.app), and the API
+      // sends no CORS headers, so a cross-host URL gets blocked.
+      const res = await fetch("/api/inquire", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -134,7 +137,7 @@ export default function InquireForm({
           setSubmitted(true);
           setRedirecting(true);
           setTimeout(() => {
-            window.location.href = `https://pyplcountdown.netlify.app/show/${data.eventSlug}`;
+            window.location.href = `/show/${data.eventSlug}`;
           }, 3000);
         } else {
           setSubmitted(true);
