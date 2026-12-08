@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "../../../lib/supabase/admin";
 import { normalizePhone, normalizeEmail } from "../../../lib/normalize";
 import { saveInquiryCore } from "../../../lib/inquiryCoreWrite";
+import { sendPyplConfirmation } from "../../../lib/pypl-email";
 import { attachClickAttributionToContact, AFFILIATE_CLICK_COOKIE } from "../../../lib/affiliateAttribution";
 import { linkFavoritesToContact } from "../../../lib/favorites";
 import { calculateScoreBump, clampScore } from "../../../lib/leadScore";
@@ -341,6 +342,13 @@ export async function POST(request: NextRequest) {
     .eq("id", contact.id);
   if (activityUpdateError) {
     console.error(`[inquire] lead score/activity update failed for contact ${contact.id}:`, activityUpdateError.message);
+  }
+
+  // 6b. Pick Your Puppy Live: immediate registration confirmation email.
+  // Bounded (5s) and best-effort; anything not sent here is retried by the
+  // email scheduler (app/api/cron/pypl-emails), never sent twice.
+  if (inquiryType === "pypl" && eventSlug) {
+    await bestEffort("pypl confirmation email", () => sendPyplConfirmation(inquiryId));
   }
 
   // 7. Admin push notification - alert layer only, never blocks or fails

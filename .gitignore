@@ -6,3 +6,6 @@ node_modules
 # Archived GHL page snapshots: reference only, they contain GHL account
 # identifiers. Backup kept outside the repo (see pypl-landing/README.md).
 pypl-landing/ghl-live-snapshot/
+
+# Local mock email outbox (Pick Your Puppy Live email testing)
+.pypl-email-outbox/
