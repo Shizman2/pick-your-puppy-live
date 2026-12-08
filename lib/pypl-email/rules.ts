@@ -43,6 +43,7 @@ export function normalizeEmail(email: string | null | undefined): string | null 
 }
 
 export type ExclusionReason =
+  | "missing_registration_details"
   | "no_valid_email"
   | "no_consent"
   | "archived"
@@ -52,16 +53,25 @@ export type ExclusionReason =
   | "duplicate_email";
 
 /**
- * Registrations -> recipients for this show. Excludes old-show registrations,
- * test records, archived contacts and anyone without consent, and keeps one
+ * Registrations -> recipients for this show. Uses only the details submitted
+ * on each registration. Excludes old-show registrations, registrations that
+ * didn't record an email or consent (no fallback to the CRM contact), test
+ * records, archived contacts and anyone without consent, and keeps one
  * recipient per email address (their earliest registration).
  */
 export function selectRecipients(
   show: Show,
   registrations: Registration[],
   opts: { onlyTo?: string[] } = {},
-): { recipients: Recipient[]; excluded: Record<ExclusionReason, number> } {
+): {
+  recipients: Recipient[];
+  excluded: Record<ExclusionReason, number>;
+  /** Registrations excluded for missing/invalid details, for logging (no personal data). */
+  needsAttention: { inquiryId: string; reason: "missing_registration_details" | "no_valid_email"; missing?: string[] }[];
+} {
+  const needsAttention: { inquiryId: string; reason: "missing_registration_details" | "no_valid_email"; missing?: string[] }[] = [];
   const excluded: Record<ExclusionReason, number> = {
+    missing_registration_details: 0,
     no_valid_email: 0,
     no_consent: 0,
     archived: 0,
@@ -81,9 +91,16 @@ export function selectRecipients(
       excluded.other_show++;
       continue;
     }
+    const missing = [!r.email ? "email" : null, r.consentToContact === null ? "consent" : null].filter(Boolean) as string[];
+    if (missing.length) {
+      excluded.missing_registration_details++;
+      needsAttention.push({ inquiryId: r.inquiryId, reason: "missing_registration_details", missing });
+      continue;
+    }
     const email = normalizeEmail(r.email);
     if (!email) {
       excluded.no_valid_email++;
+      needsAttention.push({ inquiryId: r.inquiryId, reason: "no_valid_email" });
       continue;
     }
     if (TEST_EMAIL_DOMAIN.test(email) || /^TEST\b/.test((r.firstName || "").trim())) {
@@ -114,7 +131,7 @@ export function selectRecipients(
       registeredAt: r.createdAt,
     });
   }
-  return { recipients: [...byEmail.values()], excluded };
+  return { recipients: [...byEmail.values()], excluded, needsAttention };
 }
 
 /** Is this email due for this recipient right now (ignoring what was already sent)? */

@@ -138,8 +138,17 @@ export async function runCycle(
   const registrations = await store.getRegistrations(show);
   // All registrations go through selection (so de-duplication sees everyone);
   // a single-registration run then acts only for that person's email.
-  const { recipients, excluded } = selectRecipients(show, registrations, { onlyTo: cfg.onlyTo });
+  const { recipients, excluded, needsAttention } = selectRecipients(show, registrations, { onlyTo: cfg.onlyTo });
   summary.excluded = excluded;
+  for (const n of needsAttention) {
+    if (opts.inquiryId && n.inquiryId !== opts.inquiryId) continue;
+    log(
+      "warn",
+      n.reason === "missing_registration_details"
+        ? `registration ${n.inquiryId} excluded: missing ${n.missing?.join(" and ")} on the registration (no fallback to the contact record)`
+        : `registration ${n.inquiryId} excluded: the email entered on the registration is not a valid address`,
+    );
+  }
   summary.recipients = recipients.length;
   let scoped: Recipient[] = recipients;
   if (opts.inquiryId) {

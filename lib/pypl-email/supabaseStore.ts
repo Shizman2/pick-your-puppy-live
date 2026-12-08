@@ -132,22 +132,23 @@ export class SupabaseEmailStore implements EmailStore {
   async getRegistrations(show: Show): Promise<Registration[]> {
     const { data, error } = await this.db
       .from("inquiries")
-      .select("id, contact_id, created_at, event_show_at_snapshot, contact:contacts(first_name, email, consent_to_contact, is_archived)")
+      .select("id, contact_id, created_at, event_show_at_snapshot, form_data, contact:contacts(is_archived)")
       .eq("inquiry_type", "pypl")
       .eq("event_id", show.eventId);
     if (error) throw new Error(`inquiries: ${error.message}`);
     return (data || []).map((r) => {
-      const c = (Array.isArray(r.contact) ? r.contact[0] : r.contact) as
-        | { first_name: string | null; email: string | null; consent_to_contact: boolean; is_archived: boolean }
-        | null;
+      const c = (Array.isArray(r.contact) ? r.contact[0] : r.contact) as { is_archived: boolean } | null;
+      // Recipient details strictly from this registration's submitted form.
+      const f = (r.form_data && typeof r.form_data === "object" ? r.form_data : {}) as Record<string, unknown>;
+      const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
       return {
         inquiryId: r.id,
         contactId: r.contact_id,
         createdAt: r.created_at,
         showAtSnapshot: r.event_show_at_snapshot,
-        firstName: c?.first_name ?? null,
-        email: c?.email ?? null,
-        consentToContact: !!c?.consent_to_contact,
+        firstName: text(f.firstName),
+        email: text(f.email),
+        consentToContact: typeof f.consentToContact === "boolean" ? f.consentToContact : null,
         isArchived: !!c?.is_archived,
       };
     });

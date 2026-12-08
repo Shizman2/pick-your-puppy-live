@@ -19,17 +19,27 @@ export type Show = {
   showAt: string;
 };
 
-/** One pypl registration (inquiry) joined with its contact. */
+/**
+ * One pypl registration (inquiry). Recipient details come ONLY from what was
+ * submitted on this registration (inquiries.form_data) - never from the CRM
+ * contact it was matched to, which can belong to someone else (e.g. a shared
+ * phone number matched an existing contact with a different email).
+ */
 export type Registration = {
   inquiryId: string;
+  /** CRM contact the registration was matched to (kept for the send log only). */
   contactId: string | null;
   /** When the registration was submitted. */
   createdAt: string;
   /** events.show_at as recorded on the inquiry at registration time. */
   showAtSnapshot: string | null;
+  /** First name typed on the registration (null if missing). */
   firstName: string | null;
+  /** Email typed on the registration (null if missing). */
   email: string | null;
-  consentToContact: boolean;
+  /** Consent checkbox on the registration; null if the registration didn't record it. */
+  consentToContact: boolean | null;
+  /** The matched contact was archived by an admin. */
   isArchived: boolean;
 };
 
