@@ -1,0 +1,346 @@
+/* Operations Guide (admin). Mobile first; same cards, colors and type as the other admin pages. */
+
+.guide-page {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.guide-title {
+  font-weight: 800;
+  font-size: 22px;
+  margin: 0 0 4px;
+}
+
+.guide-subtitle,
+.guide-intro {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+
+.guide-back {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  text-decoration: none;
+  margin-bottom: 10px;
+}
+.guide-back:hover {
+  color: var(--color-text);
+}
+
+.guide-show {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 13px;
+  margin: 8px 0 16px;
+}
+.guide-show.warn {
+  background: #fff7e6;
+  border-color: #f6d48a;
+  color: #8a5300;
+}
+.guide-show a {
+  color: inherit;
+  font-weight: 700;
+}
+
+/* Guide list */
+.guide-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+@media (min-width: 700px) {
+  .guide-list {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  color: var(--color-text);
+  text-decoration: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.guide-card:hover {
+  border-color: #d1d5db;
+  box-shadow: 0 2px 8px rgba(17, 24, 39, 0.06);
+}
+.guide-card.complete {
+  border-color: #bbf7d0;
+}
+
+.guide-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.guide-card-num {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: #f3f4f6;
+  color: #374151;
+  font-weight: 800;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.guide-card.complete .guide-card-num {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.guide-card-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.guide-card-title {
+  font-weight: 800;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.guide-card-summary {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+.guide-card-foot {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  margin-top: auto;
+}
+
+.guide-tag {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: #f3f4f6;
+  color: #6b7280;
+}
+.guide-tag.weekly {
+  background: #fdecec;
+  color: var(--color-accent);
+}
+
+/* Progress */
+.guide-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: #f3f4f6;
+  overflow: hidden;
+}
+.guide-progress-fill {
+  height: 100%;
+  background: var(--color-accent);
+  border-radius: 999px;
+  transition: width 0.2s;
+}
+.guide-card.complete .guide-progress-fill {
+  background: #16a34a;
+}
+
+.guide-summary {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+.guide-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+
+.guide-link-btn {
+  background: none;
+  border: none;
+  padding: 4px 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.guide-clear-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.guide-clear-confirm .admin-btn {
+  padding: 6px 10px;
+}
+
+/* Steps */
+.guide-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.guide-step {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  margin-bottom: 10px;
+}
+.guide-step.done {
+  background: #fafafa;
+}
+
+.guide-step-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.guide-step-head input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  margin: 1px 0 0;
+  flex-shrink: 0;
+  accent-color: #16a34a;
+  cursor: pointer;
+}
+
+.guide-step-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--color-text);
+  cursor: pointer;
+}
+.guide-step.done .guide-step-title {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+  text-decoration-color: #9ca3af;
+}
+
+.guide-step-num {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  margin-bottom: 2px;
+  text-decoration: none;
+}
+
+.guide-step-toggle {
+  flex-shrink: 0;
+  background: none;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.guide-step-body {
+  padding: 0 16px 16px 50px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-text);
+}
+.guide-step-body p {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.guide-bullets {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+.guide-bullets li {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.guide-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.guide-chip {
+  display: inline-block;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text);
+  background: #fff;
+  text-decoration: none;
+}
+.guide-chip:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.guide-verify {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.guide-verify-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #15803d;
+  margin-bottom: 3px;
+}
+.guide-verify p {
+  margin: 0;
+  font-size: 13px;
+}
+
+@media (max-width: 560px) {
+  .guide-step-head {
+    padding: 12px 14px;
+  }
+  .guide-step-body {
+    padding: 0 14px 14px;
+  }
+}

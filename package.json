@@ -9,6 +9,7 @@
     "test:sms": "node --import ./scripts/ts-test-loader.mjs --test \"lib/pypl-sms/**/*.test.ts\"",
     "test:invite": "node --import ./scripts/ts-test-loader.mjs --test \"lib/pypl-invite/**/*.test.ts\"",
     "test:keyword": "node --import ./scripts/ts-test-loader.mjs --test \"lib/roezan-keyword/**/*.test.ts\"",
+    "test:guide": "node --import ./scripts/ts-test-loader.mjs --test \"lib/opsGuide/**/*.test.ts\"",
     "test:db": "node --test \"supabase/tests/**/*.test.mjs\""
   },
   "dependencies": {
