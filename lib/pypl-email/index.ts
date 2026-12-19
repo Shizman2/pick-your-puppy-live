@@ -5,7 +5,9 @@ import { DEFAULT_CONFIG, runCycle, SENDER, type CycleOptions, type CycleSummary,
 import { logTestSend, SupabaseEmailStore } from "./supabaseStore";
 import { renderEmail, validateTemplate, type TemplateContent } from "./templates";
 import { DisabledTransport, MockTransport, ResendTransport } from "./transport";
-import type { EmailKind, EmailTransport } from "./types";
+import { registrationLinkFor, unsubscribeLinkFor } from "../pypl-invite/rules";
+import { getMailingAddress } from "../pypl-invite/supabaseStore";
+import type { EmailTransport, TemplateKind } from "./types";
 
 /**
  * Environment (all optional except RESEND_API_KEY in production):
@@ -17,7 +19,8 @@ import type { EmailKind, EmailTransport } from "./types";
  */
 const DEFAULT_REPLY_TO = "thepuppyplugsonline@gmail.com"; // public contact address shown on /contact
 
-function transport(): EmailTransport {
+/** The email transport for this environment (Resend, local mock outbox, or disabled). Shared with Invite to Showcase. */
+export function transport(): EmailTransport {
   if (process.env.PYPL_EMAIL_TRANSPORT === "mock") {
     return new MockTransport(`${process.cwd()}/.pypl-email-outbox`);
   }
@@ -25,7 +28,7 @@ function transport(): EmailTransport {
   return key ? new ResendTransport(key) : new DisabledTransport();
 }
 
-function config(): EngineConfig {
+export function config(): EngineConfig {
   const limit = Number(process.env.PYPL_EMAIL_DAILY_LIMIT);
   const onlyTo = (process.env.PYPL_EMAIL_ONLY_TO || "")
     .split(",")
@@ -82,11 +85,11 @@ export const SAMPLE_FIRST_NAME = "Jordan";
  * address, subject prefixed with [TEST]. Logged in pypl_email_sends so it
  * counts toward the daily sending limit; never affects real sends.
  */
-export async function sendTemplateTest(kind: EmailKind, content: TemplateContent, to: string): Promise<{ ok: boolean; message: string }> {
-  const errors = validateTemplate(content);
+export async function sendTemplateTest(kind: TemplateKind, content: TemplateContent, to: string): Promise<{ ok: boolean; message: string }> {
+  const errors = validateTemplate(content, kind);
   if (errors.length) return { ok: false, message: errors.join(" ") };
 
-  const { data: event, error } = await createAdminClient().from("events").select("id, slug, show_at").limit(1).maybeSingle();
+  const { data: event, error } = await createAdminClient().from("events").select("id, slug, show_at, registration_link").limit(1).maybeSingle();
   if (error || !event?.show_at) return { ok: false, message: "No event with a show date to preview." };
 
   const cfg = config();
@@ -101,6 +104,16 @@ export async function sendTemplateTest(kind: EmailKind, content: TemplateContent
     firstName: SAMPLE_FIRST_NAME,
     showAt: event.show_at,
     waitingRoomUrl: `https://thepuppyplugs.com/show/${encodeURIComponent(event.slug)}`,
+    ...(kind === "invitation"
+      ? {
+          registrationUrl: registrationLinkFor(event.registration_link, "test"),
+          // Sample links: the unsubscribe page recognizes the "test" token and changes nothing.
+          invitation: {
+            unsubscribeUrl: unsubscribeLinkFor("test"),
+            mailingAddress: (await getMailingAddress().catch(() => null)) || "[Your business mailing address - add it in Invite to Showcase]",
+          },
+        }
+      : {}),
   });
   const result = await transport().send({
     from: SENDER,

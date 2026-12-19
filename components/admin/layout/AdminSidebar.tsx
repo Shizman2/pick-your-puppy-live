@@ -23,7 +23,8 @@ export type AdminNavKey =
   | "analytics"
   | "website"
   | "media_manager"
-  | "settings";
+  | "settings"
+  | "invite";
 
 interface NavItem {
   key: AdminNavKey;
@@ -54,6 +55,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: "assistant", label: "AI Assistant", href: "/admin/assistant", icon: <Icon path="M12 3.5c-5.2 0-9.25 3.5-9.25 7.8 0 2.4 1.25 4.5 3.25 5.9l-.85 3.3 3.75-1.95c1 .3 2 .45 3.1.45 5.2 0 9.25-3.5 9.25-7.7S17.2 3.5 12 3.5zM8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" /> },
   { key: "tasks", label: "Tasks", href: "/admin/tasks", icon: <Icon path="M9 11l3 3L22 4M3 12v7a2 2 0 002 2h14a2 2 0 002-2v-7" /> },
   { key: "pypl", label: "Pick Your Puppy Live", href: "/admin", icon: <Icon path="M12 8a4 4 0 010 8M8.5 5.5a8 8 0 000 13M15.5 5.5a8 8 0 010 13M12 12h.01" /> },
+  { key: "invite", label: "Invite to Showcase", href: "/admin/invite", icon: <Icon path="M3 7l9 6 9-6M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1z" /> },
   { key: "reports", label: "Reports", href: null, icon: <Icon path="M4 20V10M12 20V4M20 20v-7" /> },
   { key: "analytics", label: "Analytics", href: "/admin/analytics", icon: <Icon path="M4 19h16M7 19V9M12 19V5M17 19v-7" /> },
   { key: "website", label: "Website", href: "/admin/website", icon: <Icon path="M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3a14 14 0 010 18 14 14 0 010-18z" /> },

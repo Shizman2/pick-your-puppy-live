@@ -11,6 +11,14 @@ export type EmailKind = "confirmation" | "reminder_24h" | "reminder_1h" | "live"
 
 export const EMAIL_KINDS: EmailKind[] = ["confirmation", "reminder_24h", "reminder_1h", "live"];
 
+/**
+ * Every template the admin editor manages: the four automatic emails plus
+ * the "invitation" (sent only from Invite to Showcase, never by the
+ * scheduler, which works only on EMAIL_KINDS).
+ */
+export type TemplateKind = EmailKind | "invitation";
+export const TEMPLATE_KINDS: TemplateKind[] = [...EMAIL_KINDS, "invitation"];
+
 /** The show the emails are about: the single events row, when published. */
 export type Show = {
   eventId: string;
@@ -110,6 +118,8 @@ export type OutgoingEmail = {
   /** Stable per send row, so a retry can never deliver twice. */
   idempotencyKey: string;
   tags: { name: string; value: string }[];
+  /** Extra headers (e.g. List-Unsubscribe on invitations). */
+  headers?: Record<string, string>;
 };
 
 type TransportFailure = {

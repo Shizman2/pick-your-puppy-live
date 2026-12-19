@@ -4,7 +4,7 @@ import { requireAdminUser } from "../../lib/authz";
 import { sendTemplateTest } from "../../lib/pypl-email";
 import { deleteTemplateOverride, loadTemplateOverrides, saveTemplateOverride } from "../../lib/pypl-email/supabaseStore";
 import { DEFAULT_TEMPLATES, validateTemplate, type TemplateContent } from "../../lib/pypl-email/templates";
-import { EMAIL_KINDS, type EmailKind } from "../../lib/pypl-email/types";
+import { TEMPLATE_KINDS, type TemplateKind } from "../../lib/pypl-email/types";
 
 /**
  * Pick Your Puppy Live email templates (admin dashboard). Every action is
@@ -12,11 +12,11 @@ import { EMAIL_KINDS, type EmailKind } from "../../lib/pypl-email/types";
  * and by the immediate confirmation - no deployment needed.
  */
 
-export type AdminTemplate = { kind: EmailKind; content: TemplateContent; customized: boolean };
+export type AdminTemplate = { kind: TemplateKind; content: TemplateContent; customized: boolean };
 type Result = { ok: true; template: AdminTemplate } | { ok: false; error: string };
 
-function isKind(kind: string): kind is EmailKind {
-  return (EMAIL_KINDS as string[]).includes(kind);
+function isKind(kind: string): kind is TemplateKind {
+  return (TEMPLATE_KINDS as string[]).includes(kind);
 }
 
 /** Only the known fields, as strings/booleans - never trust the client shape. */
@@ -33,12 +33,12 @@ function clean(input: TemplateContent): TemplateContent {
 
 export async function getAdminEmailTemplates(): Promise<{ templates: AdminTemplate[]; error?: string }> {
   const auth = await requireAdminUser();
-  const defaults = EMAIL_KINDS.map((kind) => ({ kind, content: DEFAULT_TEMPLATES[kind], customized: false }));
+  const defaults = TEMPLATE_KINDS.map((kind) => ({ kind, content: DEFAULT_TEMPLATES[kind], customized: false }));
   if (!auth.ok) return { templates: defaults, error: auth.error };
   try {
     const overrides = await loadTemplateOverrides();
     return {
-      templates: EMAIL_KINDS.map((kind) => ({ kind, content: overrides[kind] || DEFAULT_TEMPLATES[kind], customized: !!overrides[kind] })),
+      templates: TEMPLATE_KINDS.map((kind) => ({ kind, content: overrides[kind] || DEFAULT_TEMPLATES[kind], customized: !!overrides[kind] })),
     };
   } catch (err) {
     console.error(`[pypl-email] loading templates failed: ${err instanceof Error ? err.message : err}`);
@@ -51,7 +51,7 @@ export async function saveEmailTemplate(kind: string, input: TemplateContent): P
   if (!auth.ok) return { ok: false, error: auth.error };
   if (!isKind(kind)) return { ok: false, error: "Unknown email." };
   const content = clean(input);
-  const errors = validateTemplate(content);
+  const errors = validateTemplate(content, kind);
   if (errors.length) return { ok: false, error: errors.join(" ") };
   try {
     await saveTemplateOverride(kind, content, auth.userId);

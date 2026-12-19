@@ -34,7 +34,7 @@ export const KIND_PRIORITY: EmailKind[] = ["live", "reminder_1h", "reminder_24h"
  */
 export const SAME_SHOW_TOLERANCE_MS = 6 * DAY;
 
-const TEST_EMAIL_DOMAIN = /@(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|test|invalid|example|localhost)$/i;
+export const TEST_EMAIL_DOMAIN = /@(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|test|invalid|example|localhost)$/i;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function normalizeEmail(email: string | null | undefined): string | null {

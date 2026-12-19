@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient } from "../supabase/admin";
-import { EMAIL_KINDS, type ClaimInput, type EmailKind, type EmailStore, type Registration, type SendRecord, type Show } from "./types";
+import { TEMPLATE_KINDS, type ClaimInput, type EmailKind, type EmailStore, type Registration, type SendRecord, type Show, type TemplateKind } from "./types";
 import type { TemplateContent } from "./templates";
 
 type Row = {
@@ -36,7 +36,7 @@ const toRecord = (r: Row): SendRecord => ({
 });
 
 type TemplateRow = {
-  kind: EmailKind;
+  kind: TemplateKind;
   enabled: boolean;
   subject: string;
   headline: string;
@@ -55,17 +55,17 @@ const toContent = (r: TemplateRow): TemplateContent => ({
 });
 
 /** Admin-edited templates (rows exist only for customized or disabled templates). */
-export async function loadTemplateOverrides(): Promise<Partial<Record<EmailKind, TemplateContent>>> {
+export async function loadTemplateOverrides(): Promise<Partial<Record<TemplateKind, TemplateContent>>> {
   const { data, error } = await createAdminClient()
     .from("pypl_email_templates")
     .select("kind, enabled, subject, headline, body, button_text, note");
   if (error) throw new Error(`pypl_email_templates: ${error.message}`);
-  const out: Partial<Record<EmailKind, TemplateContent>> = {};
-  for (const row of (data || []) as TemplateRow[]) if (EMAIL_KINDS.includes(row.kind)) out[row.kind] = toContent(row);
+  const out: Partial<Record<TemplateKind, TemplateContent>> = {};
+  for (const row of (data || []) as TemplateRow[]) if (TEMPLATE_KINDS.includes(row.kind)) out[row.kind] = toContent(row);
   return out;
 }
 
-export async function saveTemplateOverride(kind: EmailKind, t: TemplateContent, userId: string): Promise<void> {
+export async function saveTemplateOverride(kind: TemplateKind, t: TemplateContent, userId: string): Promise<void> {
   const { error } = await createAdminClient()
     .from("pypl_email_templates")
     .upsert({
@@ -83,7 +83,7 @@ export async function saveTemplateOverride(kind: EmailKind, t: TemplateContent, 
 }
 
 /** Restore default = remove the override row. */
-export async function deleteTemplateOverride(kind: EmailKind): Promise<void> {
+export async function deleteTemplateOverride(kind: TemplateKind): Promise<void> {
   const { error } = await createAdminClient().from("pypl_email_templates").delete().eq("kind", kind);
   if (error) throw new Error(`pypl_email_templates restore: ${error.message}`);
 }
@@ -93,7 +93,7 @@ export async function logTestSend(input: {
   eventId: string;
   showAt: string;
   to: string;
-  testOf: EmailKind;
+  testOf: TemplateKind;
   ok: boolean;
   providerMessageId: string | null;
   error: string | null;
@@ -111,6 +111,26 @@ export async function logTestSend(input: {
     last_error: input.error,
   });
   if (error) throw new Error(`pypl_email_sends test log: ${error.message}`);
+}
+
+/**
+ * Invitations that count toward the daily limit since the given time
+ * (pypl_invitations, supabase/045): those sent, plus those in flight or
+ * whose result was unclear (idempotency key kept), which may have been
+ * delivered. 0 while that table doesn't exist yet, so the registrant emails
+ * keep working if this code is deployed before the migration; any other
+ * error throws.
+ */
+export async function countInvitationsSentSince(since: Date): Promise<number> {
+  const iso = since.toISOString();
+  const { count, error } = await createAdminClient()
+    .from("pypl_invitations")
+    .select("id", { count: "exact" })
+    .or(`and(status.eq.sent,sent_at.gte."${iso}"),and(status.in.(sending,failed),idempotency_key.not.is.null,claimed_at.gte."${iso}")`)
+    .limit(1);
+  if (error?.code === "PGRST205" || error?.code === "42P01") return 0;
+  if (error || count === null) throw new Error(`pypl_invitations count failed: ${error?.message || "no count returned"}`);
+  return count;
 }
 
 /** pypl_email_sends + events/inquiries/contacts, via the server-only admin client. */
@@ -174,7 +194,8 @@ export class SupabaseEmailStore implements EmailStore {
     // A count-only (HEAD) request on a missing table returns no error and a
     // null count, so treat null as a failure rather than "zero sent".
     if (error || count === null) throw new Error(`pypl_email_sends count failed: ${error?.message || "no count returned (table missing?)"}`);
-    return count;
+    // Invitations use the same Resend account, so they count toward the same limit.
+    return count + (await countInvitationsSentSince(since));
   }
 
   async claim({ show, recipient, kind, now }: ClaimInput, opts: { maxAttempts: number; staleAfterMs: number }) {

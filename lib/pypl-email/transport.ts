@@ -30,6 +30,7 @@ const payload = (e: Omit<OutgoingEmail, "idempotencyKey">) => ({
   html: e.html,
   text: e.text,
   tags: e.tags,
+  ...(e.headers ? { headers: e.headers } : {}),
 });
 
 /** Resend over its HTTP API (no SDK dependency). */

@@ -1,4 +1,4 @@
-import type { EmailKind } from "./types";
+import type { TemplateKind } from "./types";
 
 /**
  * Branded, mobile-responsive email templates (table layout + inline styles
@@ -8,6 +8,10 @@ import type { EmailKind } from "./types";
  * (pypl_email_templates). Editable text may use placeholders, filled in per
  * recipient: the customer's first name, the event date/time (always
  * Eastern, from the event's show_at) and the private waiting-room link.
+ *
+ * The "invitation" template goes to people who have NOT registered: its
+ * button is the registration link (never the private show page), and its
+ * footer carries an unsubscribe link and the business mailing address.
  *
  * Pure module (no server imports): also used by the admin live preview.
  */
@@ -38,22 +42,24 @@ export type TemplateContent = {
   note: string;
 };
 
-export const TEMPLATE_LABELS: Record<EmailKind, { name: string; when: string }> = {
+export const TEMPLATE_LABELS: Record<TemplateKind, { name: string; when: string }> = {
   confirmation: { name: "Registration Confirmation", when: "Sent right after someone registers" },
   reminder_24h: { name: "24-Hour Reminder", when: "Sent 24 hours before the show" },
   reminder_1h: { name: "1-Hour Reminder", when: "Sent 1 hour before the show" },
   live: { name: "We're Live", when: "Sent at showtime" },
+  invitation: { name: "Invitation", when: "Sent from Invite to Showcase to people you invite" },
 };
 
 /** Fixed per email type (not editable): the small label above the headline and the inbox preview line. */
-const FIXED: Record<EmailKind, { eyebrow: string; preheader: string }> = {
+const FIXED: Record<TemplateKind, { eyebrow: string; preheader: string }> = {
   confirmation: { eyebrow: "YOU'RE REGISTERED", preheader: "Your seat is saved for {{event_date}} at {{event_time}}." },
   reminder_24h: { eyebrow: "SHOW REMINDER", preheader: "See you tomorrow, {{event_date}}, at {{event_time}}." },
   reminder_1h: { eyebrow: "STARTING SOON", preheader: "Pick Your Puppy Live starts at {{event_time}}." },
   live: { eyebrow: "WE'RE LIVE", preheader: "Pick Your Puppy Live is happening now." },
+  invitation: { eyebrow: "YOU'RE INVITED", preheader: "Join us live on {{event_date}} at {{event_time}}." },
 };
 
-export const DEFAULT_TEMPLATES: Record<EmailKind, TemplateContent> = {
+export const DEFAULT_TEMPLATES: Record<TemplateKind, TemplateContent> = {
   confirmation: {
     enabled: true,
     subject: "You're registered: Pick Your Puppy Live, {{event_short_date}} at {{event_short_time}}",
@@ -88,6 +94,16 @@ export const DEFAULT_TEMPLATES: Record<EmailKind, TemplateContent> = {
     buttonText: "Join the Live Show",
     note: "",
   },
+  invitation: {
+    enabled: true,
+    subject: "You're invited: Pick Your Puppy Live, {{event_short_date}} at {{event_short_time}}",
+    headline: "You're invited to Pick Your Puppy Live!",
+    body:
+      "We'd love for you to join our next live puppy showcase. You'll meet real puppies live, ask questions in real time, and see exactly who you're dealing with before you choose.\n\n" +
+      "Register to save your seat. We'll email you the private show link and reminders before we go live.",
+    buttonText: "Save My Seat",
+    note: "Registration takes less than a minute.",
+  },
 };
 
 /** Placeholders the admin can use in any editable field. */
@@ -98,13 +114,23 @@ export const PLACEHOLDERS: { token: string; example: string }[] = [
   { token: "{{event_time}}", example: "7:00 PM ET" },
   { token: "{{event_short_time}}", example: "7 PM ET" },
   { token: "{{waiting_room_link}}", example: "the private show page link" },
+  { token: "{{registration_link}}", example: "the registration page link (invitation only)" },
 ];
 const KNOWN_TOKENS = new Set(PLACEHOLDERS.map((p) => p.token.slice(2, -2)));
 
+/** Placeholders that may be used in a template of this kind. */
+export function placeholdersFor(kind: TemplateKind) {
+  return PLACEHOLDERS.filter((p) => (kind === "invitation" ? p.token !== "{{waiting_room_link}}" : p.token !== "{{registration_link}}"));
+}
+
 export const LIMITS = { subject: 150, headline: 100, body: 2000, buttonText: 40, note: 300 };
 
-/** Problems that would make a template unusable; empty array = valid. */
-export function validateTemplate(t: TemplateContent): string[] {
+/**
+ * Problems that would make a template unusable; empty array = valid.
+ * An invitation goes to people who haven't registered, so it can never
+ * contain the private show page link.
+ */
+export function validateTemplate(t: TemplateContent, kind?: TemplateKind): string[] {
   const errors: string[] = [];
   const fields: [keyof typeof LIMITS, string, boolean][] = [
     ["subject", "Subject", true],
@@ -119,6 +145,8 @@ export function validateTemplate(t: TemplateContent): string[] {
     if (value.length > LIMITS[key]) errors.push(`${label} is too long (max ${LIMITS[key]} characters).`);
     for (const m of value.matchAll(/\{\{\s*([^}]*?)\s*\}\}/g)) {
       if (!KNOWN_TOKENS.has(m[1])) errors.push(`${label}: unknown placeholder {{${m[1]}}}.`);
+      else if (kind === "invitation" && m[1] === "waiting_room_link") errors.push(`${label}: {{waiting_room_link}} can't be used in an invitation (only registered people get the private show page).`);
+      else if (kind && kind !== "invitation" && m[1] === "registration_link") errors.push(`${label}: {{registration_link}} can only be used in the invitation.`);
     }
     if (/\{\{(?![^}]*\}\})/.test(value)) errors.push(`${label}: a placeholder is missing its closing }}.`);
   }
@@ -147,7 +175,13 @@ export function showStrings(showAt: string) {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-export type TemplateVars = { firstName: string | null; showAt: string; waitingRoomUrl: string };
+export type TemplateVars = {
+  firstName: string | null;
+  showAt: string;
+  waitingRoomUrl: string;
+  /** Invitation only: the registration page link (the button). */
+  registrationUrl?: string;
+};
 
 function fill(text: string, v: TemplateVars): string {
   const s = showStrings(v.showAt);
@@ -158,6 +192,7 @@ function fill(text: string, v: TemplateVars): string {
     event_time: s.time,
     event_short_time: s.shortTime,
     waiting_room_link: v.waitingRoomUrl,
+    registration_link: v.registrationUrl || "",
   };
   return text.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (m, key: string) => values[key] ?? m);
 }
@@ -165,15 +200,21 @@ function fill(text: string, v: TemplateVars): string {
 export type RenderedEmail = { subject: string; preheader: string; html: string; text: string };
 
 export type TemplateInput = TemplateVars & {
-  kind: EmailKind;
+  kind: TemplateKind;
+  /** Invitation only (required for it): footer unsubscribe link and business mailing address. */
+  invitation?: { unsubscribeUrl: string; mailingAddress: string };
   /** Admin-edited content; defaults when omitted. */
   content?: TemplateContent;
   /** Admin preview only: a logo path that works before/without the production domain. */
   logoUrl?: string;
 };
 
-export function renderEmail({ kind, content, logoUrl, ...vars }: TemplateInput): RenderedEmail {
+export function renderEmail({ kind, content, logoUrl, invitation, ...vars }: TemplateInput): RenderedEmail {
   const t = content || DEFAULT_TEMPLATES[kind];
+  const isInvite = kind === "invitation";
+  if (isInvite && (!invitation || !vars.registrationUrl)) throw new Error("invitation emails need a registration link, unsubscribe link and mailing address");
+  // The invitation's button registers; every other email opens the private show page.
+  const buttonUrl = isInvite ? vars.registrationUrl! : vars.waitingRoomUrl;
   const s = showStrings(vars.showAt);
   const subject = fill(t.subject, vars).replace(/\s+/g, " ").trim();
   const preheader = fill(FIXED[kind].preheader, vars);
@@ -185,7 +226,7 @@ export function renderEmail({ kind, content, logoUrl, ...vars }: TemplateInput):
   const cta = fill(t.buttonText, vars);
   const note = fill(t.note || "", vars).trim();
   const greeting = vars.firstName ? `Hi ${vars.firstName},` : "Hi there,";
-  const url = esc(vars.waitingRoomUrl);
+  const url = esc(buttonUrl);
   const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const para = (p: string) => esc(p).replace(/\n/g, "<br>");
 
@@ -241,8 +282,15 @@ export function renderEmail({ kind, content, logoUrl, ...vars }: TemplateInput):
         <p style="margin:0;font-size:12px;line-height:18px;color:${C.gray};text-align:center;">Button not working? Copy this link:<br><a href="${url}" style="color:${C.blue};word-break:break-all;">${url}</a></p>
       </td></tr>
       <tr><td class="px" style="padding:18px 40px 24px;background:${C.soft};border-top:1px solid ${C.border};font-family:${font};font-size:12px;line-height:18px;color:${C.gray};text-align:center;">
-        You're receiving this because you registered for Pick Your Puppy Live.<br>
-        The Puppy Plugs &bull; <a href="${SITE_URL}" style="color:${C.gray};">ThePuppyPlugs.com</a>
+        ${
+          isInvite
+            ? `You're receiving this invitation from The Puppy Plugs.<br>
+        <a href="${esc(invitation!.unsubscribeUrl)}" style="color:${C.gray};">Unsubscribe</a> from these emails.<br>
+        ${esc(invitation!.mailingAddress).replace(/\n/g, ", ")}<br>
+        <a href="${SITE_URL}" style="color:${C.gray};">ThePuppyPlugs.com</a>`
+            : `You're receiving this because you registered for Pick Your Puppy Live.<br>
+        The Puppy Plugs &bull; <a href="${SITE_URL}" style="color:${C.gray};">ThePuppyPlugs.com</a>`
+        }
       </td></tr>
     </table>
   </td></tr>
@@ -259,11 +307,17 @@ export function renderEmail({ kind, content, logoUrl, ...vars }: TemplateInput):
     s.longDate,
     `Live Session - ${s.time}`,
     "",
-    `${cta}: ${vars.waitingRoomUrl}`,
+    `${cta}: ${buttonUrl}`,
     "",
     ...(note ? [note, ""] : []),
-    "You're receiving this because you registered for Pick Your Puppy Live.",
-    "The Puppy Plugs - ThePuppyPlugs.com",
+    ...(isInvite
+      ? [
+          "You're receiving this invitation from The Puppy Plugs.",
+          `Unsubscribe: ${invitation!.unsubscribeUrl}`,
+          invitation!.mailingAddress.replace(/\n/g, ", "),
+          "ThePuppyPlugs.com",
+        ]
+      : ["You're receiving this because you registered for Pick Your Puppy Live.", "The Puppy Plugs - ThePuppyPlugs.com"]),
   ].join("\n");
 
   return { subject, preheader, html, text };

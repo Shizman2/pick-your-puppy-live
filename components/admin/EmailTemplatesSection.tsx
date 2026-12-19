@@ -6,13 +6,14 @@ import ToggleField from "./ToggleField";
 import {
   DEFAULT_TEMPLATES,
   LIMITS,
-  PLACEHOLDERS,
   TEMPLATE_LABELS,
+  placeholdersFor,
   renderEmail,
   validateTemplate,
   type TemplateContent,
 } from "../../lib/pypl-email/templates";
-import type { EmailKind } from "../../lib/pypl-email/types";
+import type { TemplateKind } from "../../lib/pypl-email/types";
+import { registrationLinkFor, unsubscribeLinkFor } from "../../lib/pypl-invite/rules";
 import {
   restoreDefaultEmailTemplate,
   saveEmailTemplate,
@@ -32,23 +33,26 @@ interface Props {
   showAt: string;
   slug: string;
   defaultTestEmail: string;
+  /** Invitation preview: the registration link and business mailing address. */
+  registrationLink?: string | null;
+  mailingAddress?: string | null;
   /** Overridable for the local screenshot harness only. */
   actions?: Actions;
 }
 
 const SAMPLE_NAME = "Jordan";
-const KINDS: EmailKind[] = ["confirmation", "reminder_24h", "reminder_1h", "live"];
+const KINDS: TemplateKind[] = ["confirmation", "reminder_24h", "reminder_1h", "live", "invitation"];
 const same = (a: TemplateContent, b: TemplateContent) => JSON.stringify(a) === JSON.stringify(b);
 
-export default function EmailTemplatesSection({ initialTemplates, loadError, showAt, slug, defaultTestEmail, actions }: Props) {
+export default function EmailTemplatesSection({ initialTemplates, loadError, showAt, slug, defaultTestEmail, registrationLink, mailingAddress, actions }: Props) {
   const api: Actions = actions || { save: saveEmailTemplate, restore: restoreDefaultEmailTemplate, sendTest: sendEmailTemplateTest };
-  const byKind = Object.fromEntries(initialTemplates.map((t) => [t.kind, t])) as Record<EmailKind, AdminTemplate>;
+  const byKind = Object.fromEntries(initialTemplates.map((t) => [t.kind, t])) as Record<TemplateKind, AdminTemplate>;
 
   const [saved, setSaved] = useState(byKind);
-  const [drafts, setDrafts] = useState<Record<EmailKind, TemplateContent>>(
-    () => Object.fromEntries(KINDS.map((k) => [k, byKind[k].content])) as Record<EmailKind, TemplateContent>,
+  const [drafts, setDrafts] = useState<Record<TemplateKind, TemplateContent>>(
+    () => Object.fromEntries(KINDS.map((k) => [k, (byKind[k] || { content: DEFAULT_TEMPLATES[k] }).content])) as Record<TemplateKind, TemplateContent>,
   );
-  const [active, setActive] = useState<EmailKind>("confirmation");
+  const [active, setActive] = useState<TemplateKind>("confirmation");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [testTo, setTestTo] = useState(defaultTestEmail);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -57,7 +61,7 @@ export default function EmailTemplatesSection({ initialTemplates, loadError, sho
 
   const draft = drafts[active];
   const dirty = !same(draft, saved[active].content);
-  const errors = validateTemplate(draft);
+  const errors = validateTemplate(draft, active);
 
   const preview = useMemo(
     () =>
@@ -68,8 +72,14 @@ export default function EmailTemplatesSection({ initialTemplates, loadError, sho
         showAt,
         waitingRoomUrl: `https://thepuppyplugs.com/show/${slug}`,
         logoUrl: "/pypl/email-logo.png",
+        ...(active === "invitation"
+          ? {
+              registrationUrl: registrationLinkFor(registrationLink, "preview"),
+              invitation: { unsubscribeUrl: unsubscribeLinkFor("preview"), mailingAddress: mailingAddress || "[Your business mailing address - add it in Invite to Showcase]" },
+            }
+          : {}),
       }),
-    [active, draft, showAt, slug],
+    [active, draft, showAt, slug, registrationLink, mailingAddress],
   );
 
   function edit<K extends keyof TemplateContent>(key: K, value: TemplateContent[K]) {
@@ -129,7 +139,7 @@ export default function EmailTemplatesSection({ initialTemplates, loadError, sho
   return (
     <AdminSectionCard title="Email templates">
       <p className="admin-hint" style={{ marginTop: -6, marginBottom: 14 }}>
-        Automatic emails to people who register. Changes apply as soon as you save.
+        Automatic emails to people who register, and the invitation sent from Invite to Showcase. Changes apply as soon as you save.
       </p>
       {loadError && (
         <p className="admin-hint" style={{ color: "#b42318", fontWeight: 700, marginBottom: 12 }}>
@@ -197,7 +207,7 @@ export default function EmailTemplatesSection({ initialTemplates, loadError, sho
         </summary>
         <table style={{ width: "100%", fontSize: 12, marginTop: 8, borderCollapse: "collapse" }}>
           <tbody>
-            {PLACEHOLDERS.map((p) => (
+            {placeholdersFor(active).map((p) => (
               <tr key={p.token}>
                 <td style={{ padding: "3px 8px 3px 0", whiteSpace: "nowrap" }}>
                   <code>{p.token}</code>
@@ -210,7 +220,9 @@ export default function EmailTemplatesSection({ initialTemplates, loadError, sho
           </tbody>
         </table>
         <p className="admin-hint">
-          Always included automatically: the event date and time box, the private show page button, and the backup link.
+          {active === "invitation"
+            ? "Always included automatically: the event date and time box, the registration button, the backup link, an unsubscribe link and your mailing address."
+            : "Always included automatically: the event date and time box, the private show page button, and the backup link."}
         </p>
       </details>
 
