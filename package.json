@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "test:sms": "node --import ./scripts/ts-test-loader.mjs --test \"lib/pypl-sms/**/*.test.ts\"",
-    "test:invite": "node --import ./scripts/ts-test-loader.mjs --test \"lib/pypl-invite/**/*.test.ts\""
+    "test:invite": "node --import ./scripts/ts-test-loader.mjs --test \"lib/pypl-invite/**/*.test.ts\"",
+    "test:keyword": "node --import ./scripts/ts-test-loader.mjs --test \"lib/roezan-keyword/**/*.test.ts\"",
+    "test:db": "node --test \"supabase/tests/**/*.test.mjs\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
@@ -26,6 +28,7 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.2.17",
     "@types/node": "^20.11.0",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.7",

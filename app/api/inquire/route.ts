@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "../../../lib/supabase/admin";
 import { normalizePhone, normalizeEmail } from "../../../lib/normalize";
+import { completeKeywordLead } from "../../../lib/roezan-keyword";
 import { saveInquiryCore } from "../../../lib/inquiryCoreWrite";
 import { sendPyplConfirmation } from "../../../lib/pypl-email";
 import { recordPyplSmsRegistration } from "../../../lib/pypl-sms";
@@ -304,6 +305,16 @@ export async function POST(request: NextRequest) {
       console.error(`[inquire] ${label} failed for contact ${contact.id}:`, err instanceof Error ? err.message : err);
     }
   };
+
+  // 2b. Someone who first texted a keyword (e.g. PUPPY) to our Roezan number
+  // was saved with only a phone number. Their first website form fills in
+  // the placeholder name, a missing email and the contact consent - only for
+  // contacts the keyword integration created; nothing else is changed.
+  if (!isNew) {
+    await bestEffort("keyword lead completion", () =>
+      completeKeywordLead(contact.id, { firstName, lastName: lastName || null, email: email || null, emailNormalized, consentToContact })
+    );
+  }
 
   // 3. Attach affiliate attribution, if this visitor currently carries
   // a valid click cookie - re-validated live (click not expired, its
