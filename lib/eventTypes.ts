@@ -32,6 +32,9 @@ export interface EventRow {
   countdown_visible: boolean;
   registration_link: string | null;
 
+  /** Roezan custom event for this show's text reminders (supabase/043). */
+  roezan_event_id: number | null;
+
   created_at: string;
   updated_at: string;
 }

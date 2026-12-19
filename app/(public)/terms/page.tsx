@@ -96,7 +96,7 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>The Puppy Plugs offers optional SMS communications.</p>
-        <p>You may choose to consent to one or both of the following types of text messages:</p>
+        <p>You may choose to consent to any of the following types of text messages:</p>
 
         <h4>Puppy Inquiry Texts</h4>
         <p>
@@ -108,6 +108,13 @@ const SECTIONS: LegalSection[] = [
         <p>
           If you separately opt in to Offers &amp; Puppy Updates, you consent to receive marketing text messages
           from The Puppy Plugs concerning available puppies, special offers, and service updates.
+        </p>
+
+        <h4>Pick Your Puppy Live Event Texts</h4>
+        <p>
+          If you opt in when registering for Pick Your Puppy Live, you consent to receive text messages from The
+          Puppy Plugs confirming your registration and reminding you about the live event you registered for,
+          including when it is about to start and how to join.
         </p>
 
         <p>For SMS communications:</p>
@@ -214,7 +221,7 @@ export default function TermsPage() {
     <div className="legal-page">
       <div className="legal-hero">
         <h1>Terms &amp; Conditions</h1>
-        <p className="legal-updated">Last updated: September 28, 2026</p>
+        <p className="legal-updated">Last updated: December 18, 2026</p>
         <p className="legal-intro">
           Welcome to ThePuppyPlugs.com. These Terms &amp; Conditions govern your use of The Puppy Plugs website and
           services. By using this website, you agree to these Terms &amp; Conditions.

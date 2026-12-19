@@ -3,6 +3,7 @@ import AdminDashboardForm from "../../components/admin/AdminDashboardForm";
 import EmailTemplatesSection from "../../components/admin/EmailTemplatesSection";
 import { getEvent } from "./actions";
 import { getAdminEmailTemplates } from "./email-template-actions";
+import { getSmsStatusCounts } from "../../lib/pypl-sms/supabaseStore";
 import { getAdminUserEmail } from "../../lib/getAdminUser";
 import { getUnreadConversationCount } from "../../lib/unreadCount";
 import "../../components/admin/layout/adminShell.css";
@@ -22,6 +23,7 @@ export default async function AdminPage() {
   const userEmail = await getAdminUserEmail();
   const unreadMessageCount = await getUnreadConversationCount();
   const emailTemplates = event ? await getAdminEmailTemplates() : null;
+  const smsCounts = event ? await getSmsStatusCounts(event.id, event.show_at) : null;
 
   return (
     <AdminSidebar active="pypl" unreadMessageCount={unreadMessageCount} userEmail={userEmail}>
@@ -33,7 +35,7 @@ export default async function AdminPage() {
 
         {event ? (
           <>
-            <AdminDashboardForm initialEvent={event} />
+            <AdminDashboardForm initialEvent={event} smsCounts={smsCounts} />
             {emailTemplates && (
               <div style={{ marginTop: 28 }}>
                 <EmailTemplatesSection

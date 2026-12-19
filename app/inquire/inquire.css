@@ -24,6 +24,39 @@
   color: #111827;
 }
 
+/* Pick Your Puppy Live registration: back link + site links on one row,
+   wrapping under each other on narrow screens. */
+.inquire-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 14px;
+}
+
+.inquire-top-row .inquire-back-link {
+  margin-bottom: 0;
+}
+
+.inquire-site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.inquire-site-nav a {
+  font-size: 14px;
+  font-weight: 700;
+  color: #6B7280;
+  text-decoration: none;
+}
+
+.inquire-site-nav a:hover {
+  color: #111827;
+  text-decoration: underline;
+}
+
 .inquire-card {
   background: #fff;
   border: 1px solid #E5E7EB;
@@ -135,6 +168,24 @@
 .inquire-submit:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* Optional SMS consent (Pick Your Puppy Live): same row style, lighter text
+   since it's a longer disclosure; links stay visibly links. */
+.inquire-sms-consent {
+  font-weight: 500;
+  font-size: 12.5px;
+}
+
+.inquire-sms-consent input {
+  flex-shrink: 0; /* keep the box full size next to the long disclosure */
+  margin-top: 2px;
+}
+
+.inquire-sms-consent a {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
 }
 
 .inquire-error {

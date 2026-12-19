@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "test:sms": "node --import ./scripts/ts-test-loader.mjs --test \"lib/pypl-sms/**/*.test.ts\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",

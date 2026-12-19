@@ -60,6 +60,11 @@ const SECTIONS: LegalSection[] = [
           <strong>Offers &amp; Puppy Updates:</strong> If you separately opt in to marketing messages, these may
           include information about available puppies, special offers, and service updates.
         </p>
+        <p>
+          <strong>Pick Your Puppy Live Event Texts:</strong> If you opt in when registering for Pick Your Puppy
+          Live, these may include your registration confirmation and reminders about the live event you
+          registered for.
+        </p>
         <p>Message frequency may vary. Message and data rates may apply.</p>
         <p>You may opt out of text messages at any time by replying STOP. For assistance, reply HELP.</p>
         <p>Your consent to receive text messages is not a condition of purchase.</p>
@@ -194,7 +199,7 @@ export default function PrivacyPolicyPage() {
     <div className="legal-page">
       <div className="legal-hero">
         <h1>Privacy Policy</h1>
-        <p className="legal-updated">Last updated: September 28, 2026</p>
+        <p className="legal-updated">Last updated: December 18, 2026</p>
         <p className="legal-intro">
           The Puppy Plugs respects your privacy. This Privacy Policy explains how we collect, use, and protect
           information when you visit ThePuppyPlugs.com, contact us about a puppy, use our Puppy Finder service, or

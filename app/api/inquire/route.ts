@@ -3,6 +3,7 @@ import { createAdminClient } from "../../../lib/supabase/admin";
 import { normalizePhone, normalizeEmail } from "../../../lib/normalize";
 import { saveInquiryCore } from "../../../lib/inquiryCoreWrite";
 import { sendPyplConfirmation } from "../../../lib/pypl-email";
+import { recordPyplSmsRegistration } from "../../../lib/pypl-sms";
 import { attachClickAttributionToContact, AFFILIATE_CLICK_COOKIE } from "../../../lib/affiliateAttribution";
 import { linkFavoritesToContact } from "../../../lib/favorites";
 import { calculateScoreBump, clampScore } from "../../../lib/leadScore";
@@ -192,6 +193,7 @@ export async function POST(request: NextRequest) {
 
   let interestLabel = "";
   let eventSlug: string | null = null;
+  let pyplShow: { eventId: string; showAt: string } | null = null;
 
   if (inquiryType === "puppy_interest") {
     inquiryColumns.puppy_name = body.puppyName || null;
@@ -228,6 +230,7 @@ export async function POST(request: NextRequest) {
       inquiryColumns.event_title_snapshot = event.event_title || event.countdown_headline;
       inquiryColumns.event_show_at_snapshot = event.show_at;
       eventSlug = event.status === "published" ? event.slug : null;
+      if (eventSlug && event.show_at) pyplShow = { eventId: event.id, showAt: event.show_at };
     }
     interestLabel = "Registered for Pick Your Puppy Live";
   } else if (inquiryType === "general") {
@@ -344,11 +347,36 @@ export async function POST(request: NextRequest) {
     console.error(`[inquire] lead score/activity update failed for contact ${contact.id}:`, activityUpdateError.message);
   }
 
-  // 6b. Pick Your Puppy Live: immediate registration confirmation email.
-  // Bounded (5s) and best-effort; anything not sent here is retried by the
-  // email scheduler (app/api/cron/pypl-emails), never sent twice.
+  // 6b. Pick Your Puppy Live, run side by side:
+  //  - immediate registration confirmation email. Bounded (5s) and
+  //    best-effort; anything not sent here is retried by the email scheduler
+  //    (app/api/cron/pypl-emails), never sent twice.
+  //  - SMS consent record (optional box, stored whether ticked or not) and,
+  //    only with consent and a mobile number, registration on the Roezan
+  //    event for this show. Bounded and best-effort; anything not sent here
+  //    is retried by app/api/cron/pypl-sms, never registered twice.
   if (inquiryType === "pypl" && eventSlug) {
-    await bestEffort("pypl confirmation email", () => sendPyplConfirmation(inquiryId));
+    const show = pyplShow;
+    await Promise.all([
+      bestEffort("pypl confirmation email", () => sendPyplConfirmation(inquiryId)),
+      show
+        ? bestEffort("pypl sms registration", () =>
+            recordPyplSmsRegistration({
+              inquiryId,
+              show,
+              firstName,
+              lastName,
+              email,
+              phone,
+              smsConsent: body.smsEventConsent,
+              consentVersion: body.smsConsentVersion,
+              sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : null,
+              ip: request.headers.get("x-nf-client-connection-ip") || (ip !== "unknown" ? ip.split(",")[0].trim() : "") || null,
+              userAgent: request.headers.get("user-agent"),
+            })
+          )
+        : Promise.resolve(),
+    ]);
   }
 
   // 7. Admin push notification - alert layer only, never blocks or fails

@@ -2,6 +2,12 @@
 
 import { useState } from "react";
 import PhoneInput from "../PhoneInput";
+import {
+  PYPL_SMS_CONSENT_TEXT,
+  PYPL_SMS_CONSENT_VERSION,
+  PYPL_SMS_PRIVACY_URL,
+  PYPL_SMS_TERMS_URL,
+} from "../../lib/pypl-sms/consent";
 
 type InquiryType = "puppy_interest" | "puppy_finder" | "pypl" | "general";
 
@@ -47,6 +53,9 @@ export default function InquireForm({
   const [state, setState] = useState("");
   const [preferredContactMethod, setPreferredContactMethod] = useState("phone");
   const [consentToContact, setConsentToContact] = useState(false);
+  // Optional Pick Your Puppy Live text reminders (Roezan). Never pre-checked,
+  // never required, separate from every other consent.
+  const [smsEventConsent, setSmsEventConsent] = useState(false);
   const [notes, setNotes] = useState("");
 
   // Puppy interest fields
@@ -86,6 +95,11 @@ export default function InquireForm({
       return;
     }
 
+    if (inquiryType === "pypl" && smsEventConsent && !phone.trim()) {
+      setError("Please enter your mobile number to get text reminders, or uncheck the text message box.");
+      return;
+    }
+
     setSubmitting(true);
 
     const payload: Record<string, unknown> = {
@@ -113,6 +127,9 @@ export default function InquireForm({
       payload.budgetConfirmed = budgetConfirmed;
       payload.timeframe = timeframe;
       payload.deliveryNeeded = deliveryNeeded;
+    } else if (inquiryType === "pypl") {
+      payload.smsEventConsent = smsEventConsent;
+      payload.smsConsentVersion = PYPL_SMS_CONSENT_VERSION;
     } else if (inquiryType === "general") {
       payload.subject = subject;
       payload.notes = message;
@@ -373,9 +390,36 @@ export default function InquireForm({
             checked={consentToContact}
             onChange={(e) => setConsentToContact(e.target.checked)}
           />
-          I consent to receive follow-up messages by phone, text, or email.
+          {/* PYPL: text messages have their own optional box below, so this one
+              must not include texts (SMS consent can't share a box with other
+              channels or be required). */}
+          {inquiryType === "pypl"
+            ? "I consent to receive follow-up messages by phone or email."
+            : "I consent to receive follow-up messages by phone, text, or email."}
         </label>
       </div>
+
+      {inquiryType === "pypl" && (
+        <div className="inquire-field">
+          <label className="inquire-checkbox-row inquire-sms-consent">
+            <input
+              type="checkbox"
+              name="sms_event_consent"
+              checked={smsEventConsent}
+              onChange={(e) => setSmsEventConsent(e.target.checked)}
+            />
+            <span>
+              {PYPL_SMS_CONSENT_TEXT}{" "}
+              <a href={PYPL_SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+                Privacy Policy
+              </a>{" "}
+              <a href={PYPL_SMS_TERMS_URL} target="_blank" rel="noopener noreferrer">
+                Terms &amp; Conditions
+              </a>
+            </span>
+          </label>
+        </div>
+      )}
 
       {/* Honeypot field - hidden from real users via CSS, bots often fill it anyway */}
       <div className="inquire-honeypot">

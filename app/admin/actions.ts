@@ -41,6 +41,14 @@ export async function getEvent(): Promise<EventRow | null> {
 export async function saveEventDraft(id: string, fields: Partial<EventRow>) {
   await requireAdminSession();
 
+  if ("roezan_event_id" in fields) {
+    // Positive whole number or nothing; anything else is not saved.
+    const raw = fields.roezan_event_id as unknown;
+    const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw.trim()) : null;
+    if (n !== null && !(Number.isInteger(n) && n > 0)) throw new Error("Roezan event ID must be a whole number.");
+    fields = { ...fields, roezan_event_id: n };
+  }
+
   const admin = createAdminClient();
   const { error } = await admin
     .from("events")

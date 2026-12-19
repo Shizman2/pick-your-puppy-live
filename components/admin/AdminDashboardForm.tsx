@@ -22,9 +22,11 @@ import {
 
 interface AdminDashboardFormProps {
   initialEvent: EventRow;
+  /** Registrations for this show by Roezan status, or null if unavailable. */
+  smsCounts?: Record<string, number> | null;
 }
 
-export default function AdminDashboardForm({ initialEvent }: AdminDashboardFormProps) {
+export default function AdminDashboardForm({ initialEvent, smsCounts }: AdminDashboardFormProps) {
   const [event, setEvent] = useState(initialEvent);
   const [isPending, startTransition] = useTransition();
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
@@ -227,6 +229,39 @@ export default function AdminDashboardForm({ initialEvent }: AdminDashboardFormP
           value={event.live_show_link ?? ""}
           onChange={(v) => update("live_show_link", v)}
         />
+      </AdminSectionCard>
+
+      <AdminSectionCard title="Text message reminders (Roezan)">
+        <div className="admin-field">
+          <label className="admin-field__label">Roezan event ID</label>
+          <input
+            className="admin-input"
+            type="text"
+            inputMode="numeric"
+            value={event.roezan_event_id ?? ""}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, "");
+              update("roezan_event_id", digits ? Number(digits) : null);
+            }}
+          />
+          <p className="admin-hint">
+            The Roezan custom event for this show. People who tick the optional text message box when they
+            register are added to it, and Roezan sends that event&apos;s confirmation and reminder texts. Its
+            start time in Roezan must match the show date and time above, or no one is sent. Set a new one for
+            each show.
+          </p>
+          {smsCounts && (
+            <p className="admin-hint" style={{ fontWeight: 700 }}>
+              This show: {(smsCounts.registered ?? 0) + (smsCounts.already_registered ?? 0)} on the Roezan event
+              {" · "}
+              {(smsCounts.pending ?? 0) + (smsCounts.in_progress ?? 0)} waiting
+              {" · "}
+              {smsCounts.failed ?? 0} failed
+              {" · "}
+              {smsCounts.skipped ?? 0} without text consent
+            </p>
+          )}
+        </div>
       </AdminSectionCard>
 
       <AdminSectionCard title="Homepage Display">

@@ -58,9 +58,24 @@ export default async function InquirePage({
   return (
     <div className="inquire-shell">
       <div className="inquire-inner">
-        <a className="inquire-back-link" href="/">
-          ← Back to Home
-        </a>
+        {resolvedType === "pypl" ? (
+          // Registration page: site links an SMS opt-in page must show
+          // (About, Contact, Products/Services), using the existing pages.
+          <div className="inquire-top-row">
+            <a className="inquire-back-link" href="/">
+              ← Back to Home
+            </a>
+            <nav className="inquire-site-nav" aria-label="Site">
+              <a href="/how-it-works">About</a>
+              <a href="/puppies">Puppies &amp; Services</a>
+              <a href="/contact">Contact</a>
+            </nav>
+          </div>
+        ) : (
+          <a className="inquire-back-link" href="/">
+            ← Back to Home
+          </a>
+        )}
         <InquireForm
           initialType={resolvedType as "puppy_interest" | "puppy_finder" | "pypl" | "general"}
           initialPuppyName={searchParams.puppy}
