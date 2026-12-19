@@ -62,9 +62,58 @@ function Get-StatusCode($ErrorRecord) {
 function Invoke-Roezan([Security.SecureString]$Key, [string]$Method, [string]$Path, $Body) {
   Use-Plain $Key {
     param($plainKey)
-    $req = @{ Method = $Method; Uri = "$($RoezanUrl.TrimEnd('/'))$Path"; Headers = @{ "x-api-key" = $plainKey; Accept = "application/json" } }
+    $req = @{ Method = $Method; Uri = "$($RoezanUrl.TrimEnd('/'))$Path"; Headers = @{ "x-api-key" = $plainKey } }
     if ($null -ne $Body) { $req.ContentType = "application/json"; $req.Body = $Body }
     Invoke-RestMethod @req
+  }
+}
+
+function Read-SecretInput([string]$Label, [scriptblock]$Validate) {
+  # Windows PowerShell 5.1's hidden prompt (Read-Host -AsSecureString) does
+  # not paste with Ctrl+V: it types an invisible control character instead,
+  # which later breaks the request. So the value is read straight from the
+  # clipboard (never shown) and the clipboard is cleared right away.
+  while ($true) {
+    Write-Host "Copy the $Label to the clipboard, then press Enter here."
+    $a = Read-Host "(It is read from the clipboard, never shown, and the clipboard is cleared. M = type it instead, Q = stop)"
+    if ($a -match '^[Qq]') { return $null }
+    if ($a -match '^[Mm]') {
+      $typed = Read-Host "Type it (input hidden; right-click pastes here, Ctrl+V does not)" -AsSecureString
+      $plain = Use-Plain $typed { param($p) $p }
+      $typed.Dispose()
+    } else {
+      $plain = Get-Clipboard -Raw
+      Clear-ClipboardSafe
+    }
+    $plain = if ($plain) { $plain.Trim() } else { "" }
+    $problem = $null
+    if (-not $plain) { $problem = "Nothing was found on the clipboard." }
+    elseif ($plain -match '[\x00-\x20\x7F]') { $problem = "It contains spaces or invisible control characters." }
+    else { $problem = & $Validate $plain }
+    if ($problem) {
+      $plain = $null
+      Write-Host "$problem Nothing was sent. Try again." -ForegroundColor Red
+      continue
+    }
+    $secure = New-Object Security.SecureString
+    foreach ($ch in $plain.ToCharArray()) { $secure.AppendChar($ch) }
+    $plain = $null
+    $secure.MakeReadOnly()
+    return $secure
+  }
+}
+
+function Get-RoezanError($ErrorRecord) {
+  $code = Get-StatusCode $ErrorRecord
+  switch ($code) {
+    401 { return "Roezan rejected the API key (401). Check you copied the whole key." }
+    403 { return "This API key isn't allowed to manage webhooks (403)." }
+    0 { return "Couldn't reach Roezan: $($ErrorRecord.Exception.Message)" }
+    default {
+      $detail = "$($ErrorRecord.ErrorDetails.Message)"
+      if ($detail.Length -gt 200) { $detail = $detail.Substring(0, 200) }
+      return "Roezan answered $code. $detail"
+    }
   }
 }
 
@@ -75,8 +124,13 @@ Write-Host ""
 
 # ---- Step 1: the signing secret --------------------------------------------
 if ($UseExistingSecret) {
-  $secret = Read-Host "Paste the ROEZAN_WEBHOOK_SECRET already in Netlify (input hidden)" -AsSecureString
-  if ($secret.Length -lt 32) { throw "That secret is too short (expected 64 characters)." }
+  Write-Host "STEP 1 of 3 - the existing secret" -ForegroundColor Yellow
+  $secret = Read-SecretInput "ROEZAN_WEBHOOK_SECRET value that is in Netlify" {
+    param($v)
+    if ($v -notmatch '^[0-9a-fA-F]{64}$') { "That doesn't look like the secret this script makes (64 characters, 0-9 and a-f)." }
+  }
+  if (-not $secret) { Write-Host "Stopped. Nothing was changed."; exit 1 }
+  Write-Host "Secret read. Step 2 checks that it matches the live site before anything is created in Roezan." -ForegroundColor Green
 } else {
   $bytes = New-Object byte[] 32
   $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -93,7 +147,10 @@ if ($UseExistingSecret) {
   Write-Host "  Key:   ROEZAN_WEBHOOK_SECRET"
   Write-Host "  Value: paste (Ctrl+V), tick 'Contains secret values', and save."
   Write-Host "Then: Deploys > Trigger deploy > Deploy site."
-  [void](Read-Host "Press Enter after you have pasted and saved it in Netlify")
+  while ((Read-Host "Press Enter after you have pasted and saved it in Netlify (or type C to copy it again)") -match '^[Cc]') {
+    Use-Plain $secret { param($p) Set-Clipboard -Value $p }
+    Write-Host "Copied to the clipboard again."
+  }
   Clear-ClipboardSafe
   Write-Host "Clipboard cleared. The secret is kept in this window until it closes, so you can copy other things now." -ForegroundColor Green
 }
@@ -103,8 +160,15 @@ Write-Host ""
 Write-Host "STEP 2 of 3 - check the live site" -ForegroundColor Yellow
 $ok = $false
 while (-not $ok) {
-  $answer = Read-Host "Press Enter once the Netlify deploy is Published (or type Q to stop)"
+  $answer = Read-Host "Press Enter once the Netlify deploy is Published (C = copy the secret again, Q = stop)"
   if ($answer -match '^[Qq]') { Write-Host "Stopped. Nothing was created in Roezan."; exit 1 }
+  if ($answer -match '^[Cc]') {
+    Use-Plain $secret { param($p) Set-Clipboard -Value $p }
+    [void](Read-Host "Copied. Paste it into Netlify (ROEZAN_WEBHOOK_SECRET), save, redeploy, then press Enter here")
+    Clear-ClipboardSafe
+    Write-Host "Clipboard cleared."
+    continue
+  }
   # A signed request that is deliberately NOT a keyword text: the site checks
   # the signature and acknowledges it without touching the CRM.
   $body = '{"event":"message.receive","content":"setup check (not a keyword)","from":null,"received":"' + (Get-Date).ToUniversalTime().ToString("o") + '"}'
@@ -126,25 +190,37 @@ while (-not $ok) {
 # ---- Step 3: create (or update) the Roezan webhook --------------------------
 Write-Host ""
 Write-Host "STEP 3 of 3 - Roezan" -ForegroundColor Yellow
-Write-Host "Copy your Roezan API key (Roezan: Settings > Profile > API Key)."
-$key = Read-Host "Paste the Roezan API key (input hidden)" -AsSecureString
-Clear-ClipboardSafe
-
-$hooks = @(Invoke-Roezan $key "GET" "/api/integrations/hooks" $null)
-$existing = @($hooks | Where-Object { $_.event -eq "message.receive" -and (($_.target_url, $_.hookUrl) -contains $HookUrl) })
-
-if ($existing.Count -gt 0) {
-  $h = $existing[0]
-  Write-Host "A message.receive webhook for this URL already exists (id $($h.id))."
-  $answer = Read-Host "Set its signing secret to this one? (Y/N)"
-  if ($answer -notmatch '^[Yy]') { Write-Host "No changes made."; exit 0 }
-  $body = Use-Plain $secret { param($p) @{ signingSecret = $p } | ConvertTo-Json -Compress }
-  $result = Invoke-Roezan $key "PATCH" "/api/integrations/hooks/$($h.id)" $body
-} else {
-  $body = Use-Plain $secret { param($p) @{ event = "message.receive"; hookUrl = $HookUrl; name = "Puppy Plugs CRM - PUPPY keyword leads"; signingSecret = $p } | ConvertTo-Json -Compress }
-  $result = Invoke-Roezan $key "POST" "/api/integrations/hooks" $body
+$result = $null
+while ($null -eq $result) {
+  $key = Read-SecretInput "Roezan API key (Roezan: Settings > Profile > API Key)" {
+    param($v)
+    if ($v.Length -lt 16) { "That doesn't look like a Roezan API key." }
+  }
+  if (-not $key) { Write-Host "Stopped. Nothing was created in Roezan."; exit 1 }
+  try {
+    # Windows PowerShell 5.1 returns a JSON array as ONE object; ForEach-Object expands it into the individual webhooks.
+    $hooks = @(Invoke-Roezan $key "GET" "/api/integrations/hooks" $null | ForEach-Object { $_ })
+    $existing = @($hooks | Where-Object { $_.event -eq "message.receive" -and (($_.target_url, $_.hookUrl) -contains $HookUrl) })
+    if ($existing.Count -gt 0) {
+      $h = $existing[0]
+      Write-Host "A message.receive webhook for this URL already exists (id $($h.id))."
+      $answer = Read-Host "Set its signing secret to this one? (Y/N)"
+      if ($answer -notmatch '^[Yy]') { Write-Host "No changes made."; exit 0 }
+      $body = Use-Plain $secret { param($p) @{ signingSecret = $p } | ConvertTo-Json -Compress }
+      $result = Invoke-Roezan $key "PATCH" "/api/integrations/hooks/$($h.id)" $body
+    } else {
+      $body = Use-Plain $secret { param($p) @{ event = "message.receive"; hookUrl = $HookUrl; name = "Puppy Plugs CRM - PUPPY keyword leads"; signingSecret = $p } | ConvertTo-Json -Compress }
+      $result = Invoke-Roezan $key "POST" "/api/integrations/hooks" $body
+    }
+  } catch {
+    Write-Host (Get-RoezanError $_) -ForegroundColor Red
+    Write-Host "Nothing was saved in Roezan. The signing secret is still in this window, so you can try the key again." -ForegroundColor Yellow
+    $key.Dispose()
+    $result = $null
+  } finally {
+    $body = $null
+  }
 }
-$body = $null
 
 # Roezan never returns the secret; show only what confirms the setup.
 $out = if ($result.PSObject.Properties.Name -contains "id") { $result } elseif ($result.data) { $result.data } else { $result }
