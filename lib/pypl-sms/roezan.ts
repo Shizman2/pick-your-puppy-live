@@ -1,47 +1,41 @@
 /**
- * Minimal server-side client for the two Roezan Events API calls this site
- * needs (https://developer.roezan.com/llms-full.txt):
+ * Minimal server-side client for the Roezan calls this site needs
+ * (https://developer.roezan.com/llms-full.txt). Lists and Contacts only; no
+ * Events API endpoint is used (Roezan support: not generally available).
  *
- *   GET  /api/integrations/events/{eventId}              (events:read)
- *   POST /api/integrations/events/{eventId}/registrants  (events:write, contacts:write)
+ *   GET  /api/integrations/lists                 all lists (id, name)
+ *   GET  /api/integrations/contacts?phone=...    one contact by phone (opt-in state)
+ *   GET  /api/integrations/contacts/{id}/lists   lists a contact is subscribed to
+ *   POST /api/integrations/lists/subscribe       create/subscribe a contact to a list
  *
  * Auth is the account API key in the `x-api-key` header. The key is passed
  * in by the caller (from ROEZAN_API_KEY on the server) and is never logged,
  * returned or included in an error message.
+ *
+ * This client never calls PUT /contacts/optin or any other opt-in endpoint.
  */
 
 export const ROEZAN_DEFAULT_BASE_URL = "https://app.roezan.com";
 
-export type RoezanEvent = {
+export type RoezanList = { id: number; name: string; subscribed?: number };
+
+/** The documented Contact fields this site reads. */
+export type RoezanContact = {
   id: number;
-  integration?: string;
-  title?: string;
-  status?: string | null;
-  start_time: string | null;
-  timezone?: string | null;
-  reminders_active?: boolean;
-  reminders_effective_active?: boolean;
-  capabilities?: { register?: { allowed?: boolean; reason?: string; message?: string } };
+  phone_number?: string | null;
+  opted_in?: number;
+  opted_out_at?: string | null;
+  deleted?: number;
+  invalid?: number;
 };
 
-/** Body for registering a person by phone. Only documented fields. */
-export type RegisterByPhoneBody = {
+/** ListSubscribe body. Only documented fields; `list` is the list id as a string. */
+export type ListSubscribeBody = {
   phone: string;
-  first_name?: string;
-  last_name?: string;
+  list: string;
+  firstName?: string;
+  lastName?: string;
   email?: string;
-  /** Applies only to a contact this call creates; Roezan never changes an existing contact's opt-in. */
-  sms_opted_in: true;
-  sms_consent_text: string;
-  external_id: string;
-};
-
-export type RegisterResult = {
-  registrant?: { id?: number; contact_id?: number; external_id?: string | null; status?: string };
-  already_registered?: boolean;
-  contact_created?: boolean;
-  reactivated?: boolean;
-  registration_texts_queued?: boolean;
 };
 
 export type RoezanOk<T> = { ok: true; status: number; data: T };
@@ -49,7 +43,7 @@ export type RoezanErr = {
   ok: false;
   /** HTTP status, or null when no response arrived (network error / timeout). */
   status: number | null;
-  /** Roezan's error `code` (e.g. busy, external_id_conflict), when given. */
+  /** Roezan's error `code` (e.g. rate_limit_exceeded), when given. */
   code: string | null;
   /** Short, secret-free description for logs and the database. */
   message: string;
@@ -60,31 +54,53 @@ export type RoezanResult<T> = RoezanOk<T> | RoezanErr;
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
+export type RoezanClientOptions = {
+  baseUrl?: string;
+  fetch?: FetchLike;
+  /** Per-request timeout. */
+  timeoutMs?: number;
+  /** Optional overall deadline (epoch ms) shared by every request this client makes. */
+  deadlineAt?: number;
+};
+
 export class RoezanClient {
   constructor(
     private readonly apiKey: string,
-    private readonly opts: { baseUrl?: string; fetch?: FetchLike; timeoutMs?: number } = {},
+    private readonly opts: RoezanClientOptions = {},
   ) {
     if (!apiKey) throw new Error("Roezan API key is required");
   }
 
-  getEvent(eventId: number): Promise<RoezanResult<{ event: RoezanEvent }>> {
-    return this.request("GET", `/api/integrations/events/${encodeURIComponent(String(eventId))}`);
+  getLists(): Promise<RoezanResult<{ lists?: RoezanList[] }>> {
+    return this.request("GET", "/api/integrations/lists");
   }
 
-  registerByPhone(eventId: number, body: RegisterByPhoneBody, idempotencyKey: string): Promise<RoezanResult<RegisterResult>> {
-    return this.request("POST", `/api/integrations/events/${encodeURIComponent(String(eventId))}/registrants`, body, idempotencyKey);
+  /** 404 means no contact has this number. */
+  getContactByPhone(phoneE164: string): Promise<RoezanResult<{ success?: boolean; contact?: RoezanContact }>> {
+    return this.request("GET", `/api/integrations/contacts?phone=${encodeURIComponent(phoneE164)}`);
   }
 
-  private async request<T>(method: "GET" | "POST", path: string, body?: unknown, idempotencyKey?: string): Promise<RoezanResult<T>> {
+  getContactLists(contactId: number): Promise<RoezanResult<{ success?: boolean; lists?: { id: number; name?: string }[] }>> {
+    return this.request("GET", `/api/integrations/contacts/${encodeURIComponent(String(contactId))}/lists`);
+  }
+
+  /** 200 "Subscribe queued"; 400 phone could not be parsed; 422 phone or list missing. */
+  subscribeToList(body: ListSubscribeBody): Promise<RoezanResult<unknown>> {
+    return this.request("POST", "/api/integrations/lists/subscribe", body);
+  }
+
+  private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<RoezanResult<T>> {
     const base = (this.opts.baseUrl || ROEZAN_DEFAULT_BASE_URL).replace(/\/+$/, "");
     const doFetch = this.opts.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
     const headers: Record<string, string> = { "x-api-key": this.apiKey, Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+
+    let timeoutMs = this.opts.timeoutMs ?? 8000;
+    if (this.opts.deadlineAt !== undefined) timeoutMs = Math.min(timeoutMs, this.opts.deadlineAt - Date.now());
+    if (timeoutMs <= 0) return { ok: false, status: null, code: "timeout", message: "time budget used up before the request", retryAfterSec: null };
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.opts.timeoutMs ?? 8000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res: Response;
     try {
       res = await doFetch(`${base}${path}`, {

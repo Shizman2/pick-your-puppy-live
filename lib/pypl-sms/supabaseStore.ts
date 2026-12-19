@@ -1,8 +1,9 @@
 import "server-only";
 import { createAdminClient } from "../supabase/admin";
 import type { NewSmsRecord, SmsRecord, SmsShow, SmsStore } from "./engine";
+import type { ListUse } from "./listBinding";
 
-/** pypl_sms_registrations (supabase/043_pypl_sms_roezan.sql), via the server-only admin client. */
+/** pypl_sms_registrations (supabase/043 and 044), via the server-only admin client. */
 
 const COLUMNS: Record<keyof SmsRecord, string> = {
   id: "id",
@@ -24,11 +25,9 @@ const COLUMNS: Record<keyof SmsRecord, string> = {
   externalId: "external_id",
   status: "status",
   skipReason: "skip_reason",
-  roezanEventId: "roezan_event_id",
+  roezanListId: "roezan_list_id",
   roezanContactId: "roezan_contact_id",
-  roezanRegistrantId: "roezan_registrant_id",
   contactCreated: "contact_created",
-  registrationTextsQueued: "registration_texts_queued",
   attempts: "attempts",
   nextAttemptAt: "next_attempt_at",
   claimedAt: "claimed_at",
@@ -59,14 +58,20 @@ export class SupabaseSmsStore implements SmsStore {
 
   async getShow(): Promise<SmsShow | null> {
     // Same single-row convention as the rest of the app.
-    const { data, error } = await this.db.from("events").select("id, status, show_at, roezan_event_id").limit(1).maybeSingle();
+    const { data, error } = await this.db
+      .from("events")
+      .select("id, status, show_at, show_timezone, roezan_list_id, roezan_list_show_at")
+      .limit(1)
+      .maybeSingle();
     if (error) throw new Error(`events: ${error.message}`);
     if (!data || !data.show_at) return null;
     return {
       eventId: data.id,
       showAt: data.show_at,
+      timeZone: data.show_timezone || "America/New_York",
       published: data.status === "published",
-      roezanEventId: typeof data.roezan_event_id === "number" ? data.roezan_event_id : null,
+      roezanListId: typeof data.roezan_list_id === "number" ? data.roezan_list_id : null,
+      roezanListShowAt: data.roezan_list_show_at ?? null,
     };
   }
 
@@ -106,6 +111,36 @@ export class SupabaseSmsStore implements SmsStore {
       .eq("id", id);
     if (error) throw new Error(`pypl_sms_registrations update: ${error.message}`);
   }
+
+  async listUses(listId: number): Promise<ListUse[]> {
+    return getListUses(listId);
+  }
+
+  async samePhoneRows(phoneE164: string, eventId: string, excludeId: string): Promise<SmsRecord[]> {
+    const { data, error } = await this.db
+      .from("pypl_sms_registrations")
+      .select(SELECT)
+      .eq("phone_e164", phoneE164)
+      .eq("event_id", eventId)
+      .neq("id", excludeId)
+      .limit(50);
+    if (error) throw new Error(`pypl_sms_registrations same phone: ${error.message}`);
+    return ((data || []) as unknown as Record<string, unknown>[]).map(fromRow);
+  }
+}
+
+/** Shows whose registrants were put on this Roezan list (one entry per distinct show). */
+export async function getListUses(listId: number): Promise<ListUse[]> {
+  const { data, error } = await createAdminClient()
+    .from("pypl_sms_registrations")
+    .select("event_id, show_at")
+    .eq("roezan_list_id", listId)
+    .in("status", ["registered", "already_registered"])
+    .limit(1000);
+  if (error) throw new Error(`pypl_sms_registrations list uses: ${error.message}`);
+  const seen = new Map<string, ListUse>();
+  for (const r of data || []) seen.set(`${r.event_id}|${r.show_at}`, { eventId: (r.event_id as string) ?? null, showAt: r.show_at as string });
+  return [...seen.values()];
 }
 
 /** Counts by status for the current show, for the admin page. */

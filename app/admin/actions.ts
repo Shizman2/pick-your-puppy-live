@@ -5,6 +5,8 @@ import { createAdminClient } from "../../lib/supabase/admin";
 import { createServerSupabaseClient } from "../../lib/supabase/server";
 import type { EventRow } from "../../lib/eventTypes";
 import { resizeImageForWeb } from "../../lib/imageProcessing";
+import { decideListBinding } from "../../lib/pypl-sms/listBinding";
+import { getListUses } from "../../lib/pypl-sms/supabaseStore";
 
 /**
  * V1 is single-event only, so admin reads/writes target "the one event
@@ -38,18 +40,61 @@ export async function getEvent(): Promise<EventRow | null> {
   return data as EventRow;
 }
 
-export async function saveEventDraft(id: string, fields: Partial<EventRow>) {
+export type SaveEventResult =
+  | { ok: true; notice?: string; roezan_list_id?: number | null; roezan_list_show_at?: string | null }
+  | { ok: false; error: string };
+
+export async function saveEventDraft(id: string, fields: Partial<EventRow>): Promise<SaveEventResult> {
   await requireAdminSession();
 
-  if ("roezan_event_id" in fields) {
-    // Positive whole number or nothing; anything else is not saved.
-    const raw = fields.roezan_event_id as unknown;
-    const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw.trim()) : null;
-    if (n !== null && !(Number.isInteger(n) && n > 0)) throw new Error("Roezan event ID must be a whole number.");
-    fields = { ...fields, roezan_event_id: n };
-  }
+  fields = { ...fields };
+  // No longer edited in the admin (Roezan Events API); never written from here.
+  delete fields.roezan_event_id;
+  // Set only below, by the server.
+  delete fields.roezan_list_show_at;
 
   const admin = createAdminClient();
+  let notice: string | undefined;
+
+  // Roezan list for text reminders: bind it to the show time it is entered
+  // for, refuse a list already used for another show, and clear it when the
+  // show date changes (see lib/pypl-sms/listBinding.ts).
+  if ("roezan_list_id" in fields || "show_at" in fields) {
+    const { data: current, error: readError } = await admin.from("events").select("*").eq("id", id).single();
+    if (readError || !current) throw new Error(readError?.message || "Event not found");
+
+    if (!("roezan_list_id" in current)) {
+      // Database update 044 not applied yet.
+      const requested = fields.roezan_list_id as unknown;
+      if (requested !== undefined && requested !== null && requested !== "") {
+        return { ok: false, error: "The Roezan list ID can't be saved until database update 044 is applied." };
+      }
+      delete fields.roezan_list_id;
+    } else {
+      let requested: number | null | undefined = undefined;
+      if ("roezan_list_id" in fields) {
+        const raw = fields.roezan_list_id as unknown;
+        const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw.trim()) : null;
+        if (n !== null && !(Number.isInteger(n) && n > 0)) return { ok: false, error: "Roezan list ID must be a whole number." };
+        requested = n;
+      }
+      const currentListId = typeof current.roezan_list_id === "number" ? current.roezan_list_id : null;
+      const newShowAt = typeof fields.show_at === "string" && fields.show_at ? fields.show_at : current.show_at;
+      const priorUses = requested && requested !== currentListId ? await getListUses(requested) : [];
+      const binding = decideListBinding({
+        eventId: id,
+        current: { showAt: current.show_at, listId: currentListId, listShowAt: current.roezan_list_show_at ?? null },
+        requestedListId: requested,
+        newShowAt,
+        priorUses,
+      });
+      if (!binding.ok) return { ok: false, error: binding.error };
+      fields.roezan_list_id = binding.listId;
+      fields.roezan_list_show_at = binding.listShowAt;
+      notice = binding.notice;
+    }
+  }
+
   const { error } = await admin
     .from("events")
     .update({ ...fields, updated_at: new Date().toISOString() })
@@ -59,6 +104,13 @@ export async function saveEventDraft(id: string, fields: Partial<EventRow>) {
 
   revalidatePath("/admin");
   revalidatePath("/show", "layout");
+
+  const result: SaveEventResult = { ok: true, notice };
+  if ("roezan_list_id" in fields) {
+    result.roezan_list_id = fields.roezan_list_id ?? null;
+    result.roezan_list_show_at = fields.roezan_list_show_at ?? null;
+  }
+  return result;
 }
 
 export async function setEventStatus(id: string, status: "draft" | "published" | "unpublished") {

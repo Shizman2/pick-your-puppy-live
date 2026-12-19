@@ -32,8 +32,12 @@ export interface EventRow {
   countdown_visible: boolean;
   registration_link: string | null;
 
-  /** Roezan custom event for this show's text reminders (supabase/043). */
-  roezan_event_id: number | null;
+  /** No longer used (Roezan Events API); kept so existing data is untouched (supabase/043). */
+  roezan_event_id?: number | null;
+  /** Roezan list for this show's text reminders; connected to the show's Roezan custom event (supabase/044). */
+  roezan_list_id?: number | null;
+  /** Show time the list ID was entered for; set by the server only (supabase/044). */
+  roezan_list_show_at?: string | null;
 
   created_at: string;
   updated_at: string;

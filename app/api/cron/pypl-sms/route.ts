@@ -3,13 +3,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { runPyplSmsCycle } from "../../../../lib/pypl-sms";
 
 /**
- * Pick Your Puppy Live -> Roezan registration retries, called every 5 minutes
- * by the Netlify scheduled function netlify/functions/pypl-sms-cron.mjs.
- * Sends registrations not yet on the Roezan event and retries failures.
+ * Pick Your Puppy Live -> Roezan list subscription retries, called every 5
+ * minutes by the Netlify scheduled function netlify/functions/pypl-sms-cron.mjs.
+ * Sends consenting registrations not yet on the show's Roezan list and
+ * retries failures.
  *
  * POST, Authorization: Bearer <CRON_SECRET>
- *   ?dryRun=1   report what would be sent, without calling Roezan's registrants
- *               endpoint or writing anything
+ *   ?dryRun=1   report what would be sent, without writing anything; only reads
+ *               Roezan's lists (GET lists) to check the show's list
  */
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";

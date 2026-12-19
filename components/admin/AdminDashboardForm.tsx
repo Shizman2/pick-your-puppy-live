@@ -72,19 +72,33 @@ export default function AdminDashboardForm({ initialEvent, smsCounts }: AdminDas
     }));
   }
 
+  /** Saves the form; on success, takes the Roezan list values the server settled on. */
+  async function save(): Promise<{ ok: boolean; notice?: string }> {
+    const res = await saveEventDraft(event.id, event);
+    if (!res.ok) {
+      setSavedMessage(res.error);
+      return { ok: false };
+    }
+    if ("roezan_list_id" in res) {
+      setEvent((prev) => ({ ...prev, roezan_list_id: res.roezan_list_id ?? null, roezan_list_show_at: res.roezan_list_show_at ?? null }));
+    }
+    return { ok: true, notice: res.notice };
+  }
+
   function handleSaveDraft() {
     startTransition(async () => {
-      await saveEventDraft(event.id, event);
-      setSavedMessage("Saved.");
+      const res = await save();
+      if (res.ok) setSavedMessage(res.notice ? `Saved. ${res.notice}` : "Saved.");
     });
   }
 
   function handlePublish() {
     startTransition(async () => {
-      await saveEventDraft(event.id, event);
+      const res = await save();
+      if (!res.ok) return;
       await setEventStatus(event.id, "published");
       setEvent((prev) => ({ ...prev, status: "published" }));
-      setSavedMessage("Published.");
+      setSavedMessage(res.notice ? `Published. ${res.notice}` : "Published.");
     });
   }
 
@@ -233,32 +247,33 @@ export default function AdminDashboardForm({ initialEvent, smsCounts }: AdminDas
 
       <AdminSectionCard title="Text message reminders (Roezan)">
         <div className="admin-field">
-          <label className="admin-field__label">Roezan event ID</label>
+          <label className="admin-field__label">Roezan list ID</label>
           <input
             className="admin-input"
             type="text"
             inputMode="numeric"
-            value={event.roezan_event_id ?? ""}
+            value={event.roezan_list_id ?? ""}
             onChange={(e) => {
               const digits = e.target.value.replace(/\D/g, "");
-              update("roezan_event_id", digits ? Number(digits) : null);
+              update("roezan_list_id", digits ? Number(digits) : null);
             }}
           />
           <p className="admin-hint">
-            The Roezan custom event for this show. People who tick the optional text message box when they
-            register are added to it, and Roezan sends that event&apos;s confirmation and reminder texts. Its
-            start time in Roezan must match the show date and time above, or no one is sent. Set a new one for
-            each show.
+            The Roezan list connected to this show&apos;s Roezan custom event. People who tick the optional text
+            message box when they register are added to it, and the custom event sends its confirmation and
+            reminder texts. Use a new list for each show, with the show&apos;s date in its name (for example
+            &quot;Pick Your Puppy Live – December 26, 2026&quot;); otherwise no one is sent. Changing the show
+            date above clears this field.
           </p>
           {smsCounts && (
             <p className="admin-hint" style={{ fontWeight: 700 }}>
-              This show: {(smsCounts.registered ?? 0) + (smsCounts.already_registered ?? 0)} on the Roezan event
+              This show: {(smsCounts.registered ?? 0) + (smsCounts.already_registered ?? 0)} on the Roezan list
               {" · "}
               {(smsCounts.pending ?? 0) + (smsCounts.in_progress ?? 0)} waiting
               {" · "}
               {smsCounts.failed ?? 0} failed
               {" · "}
-              {smsCounts.skipped ?? 0} without text consent
+              {smsCounts.skipped ?? 0} not sent (no text consent, opted out or unusable number)
             </p>
           )}
         </div>
