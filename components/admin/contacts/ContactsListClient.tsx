@@ -9,6 +9,7 @@ import DeleteConfirmModal from "../messages/DeleteConfirmModal";
 import { STATUS_CLASS, STATUS_LABEL } from "../../../lib/contactStatus";
 import { formatRelativeTime, formatShortDate, isFollowUpDue } from "../../../lib/formatRelative";
 import { formatPhoneDisplay } from "../../../lib/phone";
+import { compareByLatestKeyword } from "../../../lib/keywordActivity";
 
 type FilterKey =
   | "all"
@@ -18,6 +19,7 @@ type FilterKey =
   | "puppy_reservation"
   | "puppy_finder"
   | "pypl"
+  | "puppy_text"
   | "customer"
   | "follow_up"
   | "closed";
@@ -30,6 +32,7 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: "puppy_reservation", label: "Reservations" },
   { key: "puppy_finder", label: "Puppy Finder" },
   { key: "pypl", label: "PYPL Registered" },
+  { key: "puppy_text", label: "PUPPY Text Leads" },
   { key: "customer", label: "Customers" },
   { key: "follow_up", label: "Needs Follow-Up" },
   { key: "closed", label: "Closed" },
@@ -39,7 +42,7 @@ type ViewKey = "active" | "archived";
 
 type PendingBulkAction = { kind: "archive" | "restore"; scope: "selected" | "all"; ids: string[] };
 
-type SortKey = "newest" | "oldest" | "most_active" | "follow_up_due" | "high_interest";
+type SortKey = "newest" | "oldest" | "most_active" | "follow_up_due" | "high_interest" | "keyword_recent";
 
 const SORTS: { key: SortKey; label: string }[] = [
   { key: "newest", label: "Newest" },
@@ -47,6 +50,7 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: "most_active", label: "Most Recently Active" },
   { key: "follow_up_due", label: "Follow-Up Due" },
   { key: "high_interest", label: "High Interest" },
+  { key: "keyword_recent", label: "Latest PUPPY Text" },
 ];
 
 function matchesFilter(contact: ContactListItem, filter: FilterKey): boolean {
@@ -65,6 +69,8 @@ function matchesFilter(contact: ContactListItem, filter: FilterKey): boolean {
       return contact.inquiryTypes.includes("puppy_finder");
     case "pypl":
       return contact.inquiryTypes.includes("pypl");
+    case "puppy_text":
+      return contact.keywordActivity !== null;
     case "customer":
       return contact.status === "customer";
     case "follow_up":
@@ -95,6 +101,8 @@ function compareForSort(a: ContactListItem, b: ContactListItem, sort: SortKey): 
     }
     case "high_interest":
       return b.lead_score - a.lead_score;
+    case "keyword_recent":
+      return compareByLatestKeyword(a.keywordActivity, b.keywordActivity);
     default:
       return 0;
   }
@@ -113,6 +121,7 @@ function searchableText(contact: ContactListItem): string {
     contact.source,
     ...contact.breeds,
     ...contact.badges.map((b) => b.label),
+    contact.keywordActivity ? "puppy text" : null,
   ]
     .filter(Boolean)
     .join(" ")
@@ -147,6 +156,7 @@ export default function ContactsListClient({ contacts }: { contacts: ContactList
       puppy_reservation: 0,
       puppy_finder: 0,
       pypl: 0,
+      puppy_text: 0,
       customer: 0,
       follow_up: 0,
       closed: 0,
@@ -179,6 +189,14 @@ export default function ContactsListClient({ contacts }: { contacts: ContactList
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = someVisibleSelected;
   }, [someVisibleSelected]);
+
+  // PUPPY Text Leads opens sorted by the latest keyword text; leaving it
+  // drops that sort (it means nothing for other filters).
+  function selectFilter(next: FilterKey) {
+    setFilter(next);
+    if (next === "puppy_text") setSort("keyword_recent");
+    else if (sort === "keyword_recent") setSort("newest");
+  }
 
   function switchView(next: ViewKey) {
     setView(next);
@@ -240,6 +258,7 @@ export default function ContactsListClient({ contacts }: { contacts: ContactList
   }
 
   const filterLabel = FILTERS.find((f) => f.key === filter)?.label || "All";
+  const keywordView = filter === "puppy_text";
   const trimmedQuery = query.trim();
   const pendingCount = pendingAction?.ids.length || 0;
   const pendingPlural = pendingCount === 1 ? "" : "s";
@@ -325,13 +344,23 @@ export default function ContactsListClient({ contacts }: { contacts: ContactList
             key={f.key}
             type="button"
             className={`contacts-filter-chip${filter === f.key ? " active" : ""}`}
-            onClick={() => setFilter(f.key)}
+            onClick={() => selectFilter(f.key)}
           >
             {f.label}
             <span className="contacts-filter-count">{filterCounts[f.key]}</span>
           </button>
         ))}
       </div>
+
+      {filter === "puppy_text" && (
+        <p className="contacts-keyword-summary">
+          <strong>{filterCounts.puppy_text}</strong> {view === "archived" ? "archived " : ""}contact
+          {filterCounts.puppy_text === 1 ? " has" : "s have"} texted PUPPY to your Roezan number
+          {filterCounts.puppy_text > 0 &&
+            ` (${viewContacts.reduce((n, c) => n + (c.keywordActivity?.count || 0), 0)} texts in total)`}
+          . New and existing contacts are both included; each person is counted once.
+        </p>
+      )}
 
       {notice && <p className="contacts-bulk-notice">{notice}</p>}
 
@@ -380,9 +409,20 @@ export default function ContactsListClient({ contacts }: { contacts: ContactList
             : "No contacts match your filters yet."}
         </div>
       ) : (
-        <div className="contacts-list" role="table">
+        <div className={`contacts-list${keywordView ? " contacts-list--keyword" : ""}`} role="table">
           <div className="contacts-rowwrap contacts-rowwrap--header">
             <span className="contacts-select-cell" aria-hidden="true" />
+            {keywordView ? (
+              <div className="contacts-row contacts-row--header" role="row">
+                <div role="columnheader">Name</div>
+                <div role="columnheader">Phone</div>
+                <div role="columnheader">Status</div>
+                <div role="columnheader">First Texted</div>
+                <div role="columnheader">Latest PUPPY Text</div>
+                <div role="columnheader">Texts</div>
+                <div role="columnheader">Source</div>
+              </div>
+            ) : (
             <div className="contacts-row contacts-row--header" role="row">
               <div role="columnheader">Name</div>
               <div role="columnheader">Phone</div>
@@ -394,6 +434,7 @@ export default function ContactsListClient({ contacts }: { contacts: ContactList
               <div role="columnheader">Next Follow-up</div>
               <div role="columnheader">Source</div>
             </div>
+            )}
           </div>
 
           {visibleContacts.map((contact) => {
@@ -410,6 +451,40 @@ export default function ContactsListClient({ contacts }: { contacts: ContactList
                     aria-label={`Select ${contactDisplayName(contact)}`}
                   />
                 </label>
+                {keywordView ? (
+                  <Link href={`/admin/contacts/${contact.id}`} className="contacts-row" role="row">
+                    <div data-label="Name" className="contacts-cell contacts-cell--name" role="cell">
+                      <span className="contacts-name">{contactDisplayName(contact)}</span>
+                      {contact.needs_duplicate_review && (
+                        <span className="contacts-flag" title="Possible duplicate - needs review">
+                          ⚠️ Review
+                        </span>
+                      )}
+                    </div>
+                    <div data-label="Phone" className="contacts-cell" role="cell">
+                      {contact.phone ? formatPhoneDisplay(contact.phone) : "—"}
+                    </div>
+                    <div data-label="Status" className="contacts-cell" role="cell">
+                      <span className={`contacts-status contacts-status--${STATUS_CLASS[contact.status]}`}>
+                        {STATUS_LABEL[contact.status]}
+                      </span>
+                    </div>
+                    <div data-label="First Texted" className="contacts-cell" role="cell">
+                      {formatShortDate(contact.keywordActivity?.firstAt ?? null)}
+                    </div>
+                    <div data-label="Latest PUPPY Text" className="contacts-cell" role="cell">
+                      <span title={contact.keywordActivity ? new Date(contact.keywordActivity.lastAt).toLocaleString("en-US") : undefined}>
+                        {formatRelativeTime(contact.keywordActivity?.lastAt ?? null)}
+                      </span>
+                    </div>
+                    <div data-label="Texts" className="contacts-cell" role="cell">
+                      {contact.keywordActivity?.count ?? 0}
+                    </div>
+                    <div data-label="Source" className="contacts-cell" role="cell">
+                      {contact.source || "—"}
+                    </div>
+                  </Link>
+                ) : (
                 <Link href={`/admin/contacts/${contact.id}`} className="contacts-row" role="row">
                   <div data-label="Name" className="contacts-cell contacts-cell--name" role="cell">
                     <span className="contacts-name">{contactDisplayName(contact)}</span>
@@ -474,6 +549,7 @@ export default function ContactsListClient({ contacts }: { contacts: ContactList
                     {contact.source || "—"}
                   </div>
                 </Link>
+                )}
               </div>
             );
           })}

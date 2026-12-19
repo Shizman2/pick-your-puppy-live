@@ -1,3 +1,4 @@
+import type { KeywordActivity } from "./keywordActivity";
 import type { ActivityRow } from "./activityTypes";
 import type { PuppyFinderProposalRow } from "./puppyFinderTypes";
 import type { ContactAttributionHistoryItem } from "./affiliateAttribution";
@@ -67,6 +68,8 @@ export interface ContactListItem extends ContactRow {
   inquiryTypes: InquiryType[];
   /** Shared unread definition (lib/unread.ts) - always false when archived. */
   hasUnread: boolean;
+  /** PUPPY keyword texts (roezan_keyword_events), or null if they never texted it. */
+  keywordActivity: KeywordActivity | null;
 }
 
 export interface TimelineEventRow {

@@ -3,6 +3,33 @@ import { createAdminClient } from "./supabase/admin";
 import type { ContactListItem, ContactRow } from "./contactTypes";
 import { activeInquiryIdsFor, badgesForContact, type InquiryForBadges } from "./contactBadges";
 import { getUnreadContactIds } from "./unreadCount";
+import { summarizeKeywordActivity, type KeywordActivity, type KeywordEventRow } from "./keywordActivity";
+
+/**
+ * PUPPY keyword texts per contact (roezan_keyword_events, supabase/046).
+ * Read in pages so it keeps working past the API's 1,000-row default. If
+ * the table can't be read, the Contacts list still loads, just without
+ * keyword activity.
+ */
+async function getKeywordActivity(admin: ReturnType<typeof createAdminClient>): Promise<Map<string, KeywordActivity>> {
+  const rows: KeywordEventRow[] = [];
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await admin
+      .from("roezan_keyword_events")
+      .select("contact_id, received_at, created_at")
+      .not("contact_id", "is", null)
+      .order("created_at", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) {
+      console.error(`[contacts] keyword activity unavailable: ${error.message}`);
+      return new Map();
+    }
+    rows.push(...((data || []) as KeywordEventRow[]));
+    if (!data || data.length < PAGE) break;
+  }
+  return summarizeKeywordActivity(rows);
+}
 
 /**
  * Fetches every contact - active AND archived, so the list page can
@@ -31,7 +58,7 @@ export async function getContactsListData(): Promise<ContactListItem[]> {
     return [];
   }
 
-  const [{ data: inquiriesData, error: inquiriesError }, { data: interestsData, error: interestsError }, unreadContactIds] =
+  const [{ data: inquiriesData, error: inquiriesError }, { data: interestsData, error: interestsError }, unreadContactIds, keywordActivity] =
     await Promise.all([
       admin
         .from("inquiries")
@@ -39,6 +66,7 @@ export async function getContactsListData(): Promise<ContactListItem[]> {
         .in("contact_id", contactIds),
       admin.from("interests").select("inquiry_id, is_active").in("contact_id", contactIds),
       getUnreadContactIds(),
+      getKeywordActivity(admin),
     ]);
 
   if (inquiriesError) throw new Error(inquiriesError.message);
@@ -78,6 +106,7 @@ export async function getContactsListData(): Promise<ContactListItem[]> {
       breeds,
       inquiryTypes,
       hasUnread: unreadContactIds.has(contact.id),
+      keywordActivity: keywordActivity.get(contact.id) ?? null,
     };
   });
 }

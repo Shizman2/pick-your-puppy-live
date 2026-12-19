@@ -640,3 +640,27 @@ a.contacts-row:hover {
   font-size: 13px;
   color: var(--color-text);
 }
+
+/* PUPPY Text Leads filter: its own columns (name, phone, status, first
+   texted, latest text, count, source). Below 900px rows become the same
+   stacked cards as the main list. */
+.contacts-list--keyword .contacts-row {
+  grid-template-columns: 1.4fr 1.1fr 0.9fr 1fr 1.1fr 0.5fr 1.2fr;
+}
+
+.contacts-keyword-summary {
+  font-size: 13px;
+  color: var(--color-text-muted);
+  margin: 0 0 12px;
+  line-height: 1.45;
+}
+
+.contacts-keyword-summary strong {
+  color: var(--color-text);
+}
+
+@media (max-width: 900px) {
+  .contacts-list--keyword .contacts-row {
+    grid-template-columns: 1fr;
+  }
+}
