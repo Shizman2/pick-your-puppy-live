@@ -2,7 +2,11 @@ import "server-only";
 import { createAdminClient } from "../supabase/admin";
 import type { NewPfRecord, PfRecord, PfStore } from "./engine";
 
-/** puppy_finder_sms (supabase/047), via the server-only admin client. */
+/**
+ * puppy_finder_sms (supabase/047), via the server-only admin client. Holds the
+ * rows of every SMS program (Puppy Finder, puppy listing inquiries), told
+ * apart by consent_source.
+ */
 
 const TABLE = "puppy_finder_sms";
 
@@ -81,10 +85,11 @@ export class SupabasePfStore implements PfStore {
     return r.length ? r[0] : null;
   }
 
-  async listDue(now: Date, staleBefore: Date, limit: number): Promise<PfRecord[]> {
+  async listDue(now: Date, staleBefore: Date, limit: number, consentSource: string): Promise<PfRecord[]> {
     const { data, error } = await this.db
       .from(TABLE)
       .select(SELECT)
+      .eq("consent_source", consentSource)
       .or(`and(status.eq.pending,next_attempt_at.lte."${now.toISOString()}"),and(status.eq.in_progress,claimed_at.lt."${staleBefore.toISOString()}")`)
       .order("created_at", { ascending: true })
       .limit(limit);
@@ -97,11 +102,12 @@ export class SupabasePfStore implements PfStore {
     if (error) throw new Error(`${TABLE} update: ${error.message}`);
   }
 
-  async samePhoneRows(phoneE164: string, since: Date, excludeId: string): Promise<PfRecord[]> {
+  async samePhoneRows(phoneE164: string, since: Date, excludeId: string, consentSource: string): Promise<PfRecord[]> {
     const { data, error } = await this.db
       .from(TABLE)
       .select(SELECT)
       .eq("phone_e164", phoneE164)
+      .eq("consent_source", consentSource)
       .gte("created_at", since.toISOString())
       .neq("id", excludeId)
       .limit(50);

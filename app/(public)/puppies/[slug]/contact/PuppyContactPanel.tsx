@@ -2,6 +2,15 @@
 
 import { useState } from "react";
 import { trackCta } from "../../../../../lib/analytics/trackClient";
+import {
+  PUPPY_INQUIRY_OFFERS_LABEL,
+  PUPPY_INQUIRY_OFFERS_TEXT,
+  PUPPY_INQUIRY_SMS_CONSENT_VERSION,
+  PUPPY_INQUIRY_SMS_PRIVACY_URL,
+  PUPPY_INQUIRY_SMS_TERMS_URL,
+  PUPPY_INQUIRY_UPDATES_LABEL,
+  PUPPY_INQUIRY_UPDATES_TEXT,
+} from "../../../../../lib/puppy-inquiry-sms/consent";
 
 // Call + message area of the puppy contact page. Submitting reuses the
 // existing website inquiry backend (/api/inquire, inquiryType
@@ -49,6 +58,9 @@ export default function PuppyContactPanel({
   const [phoneInput, setPhoneInput] = useState("");
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
+  // Optional A2P SMS consents: separate from each other, never required, unchecked by default.
+  const [smsUpdates, setSmsUpdates] = useState(false);
+  const [smsOffers, setSmsOffers] = useState(false);
   const [website, setWebsite] = useState(""); // honeypot, same as the existing form
   const [status, setStatus] = useState<"idle" | "submitting" | "success">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -76,8 +88,9 @@ export default function PuppyContactPanel({
           email: email.trim(),
           notes: message.trim(),
           consentToContact: true,
-          smsInquiryConsent: false,
-          smsMarketingConsent: false,
+          smsInquiryConsent: smsUpdates,
+          smsMarketingConsent: smsOffers,
+          consentVersion: PUPPY_INQUIRY_SMS_CONSENT_VERSION,
           website,
           puppyId,
           puppyName,
@@ -118,6 +131,14 @@ export default function PuppyContactPanel({
           <br />
           We&rsquo;ll get back to you as soon as possible.
         </p>
+        <ul className="contact-success-next">
+          <li>We&rsquo;ll confirm whether {puppyName} is still available and answer your questions.</li>
+          <li>
+            Sending a message doesn&rsquo;t reserve {puppyName}. We&rsquo;ll explain how reserving works when we get in
+            touch.
+          </li>
+          {smsUpdates && <li>Watch for a text from The Puppy Plugs confirming we got your inquiry.</li>}
+        </ul>
         <a className="contact-success-back" href={`/puppies/${slug}`}>
           ← Back to {puppyName}&rsquo;s Listing
         </a>
@@ -201,6 +222,27 @@ export default function PuppyContactPanel({
           />
         </label>
 
+        <div className="contact-sms">
+          <div className="contact-sms-title">Stay updated by text (optional)</div>
+          <p className="contact-sms-sub">
+            Tick a box if you&rsquo;d like text messages. You can send your message without them.
+          </p>
+          <SmsConsentBox
+            name="sms_puppy_inquiry_updates"
+            label={PUPPY_INQUIRY_UPDATES_LABEL}
+            text={PUPPY_INQUIRY_UPDATES_TEXT}
+            checked={smsUpdates}
+            onChange={setSmsUpdates}
+          />
+          <SmsConsentBox
+            name="sms_offers_puppy_updates"
+            label={PUPPY_INQUIRY_OFFERS_LABEL}
+            text={PUPPY_INQUIRY_OFFERS_TEXT}
+            checked={smsOffers}
+            onChange={setSmsOffers}
+          />
+        </div>
+
         {error && (
           <div className="contact-error" role="alert">
             {error}
@@ -212,5 +254,38 @@ export default function PuppyContactPanel({
         </button>
       </form>
     </>
+  );
+}
+
+/** One optional SMS consent: its own checkbox, label, full disclosure and both legal links (same as Puppy Finder). */
+function SmsConsentBox({
+  name,
+  label,
+  text,
+  checked,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  text: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <label className="contact-sms-row">
+      <input type="checkbox" name={name} checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        <span className="contact-sms-label">{label}</span>
+        <span className="contact-sms-text">
+          {text}{" "}
+          <a href={PUPPY_INQUIRY_SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+            Privacy Policy
+          </a>{" "}
+          <a href={PUPPY_INQUIRY_SMS_TERMS_URL} target="_blank" rel="noopener noreferrer">
+            Terms &amp; Conditions
+          </a>
+        </span>
+      </span>
+    </label>
   );
 }

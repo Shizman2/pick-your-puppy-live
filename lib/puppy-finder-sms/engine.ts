@@ -29,6 +29,12 @@
  *
  * The "Puppy Finder" list must have no autoresponse or automation in Roezan:
  * this site sends the confirmation, so a Roezan one would be a second text.
+ *
+ * Programs: the same engine and table serve each form with its own SMS
+ * program (SmsProgram): Puppy Finder ("Puppy Finder" list) and puppy listing
+ * inquiries ("Puppy Inquiries" list, lib/puppy-inquiry-sms). A row's program
+ * is its consent_source; duplicate checks only look at rows of the same
+ * program. Each program has its own on/off switch and test allowlist.
  */
 import {
   PUPPY_FINDER_LIST_NAME,
@@ -37,10 +43,42 @@ import {
   PUPPY_FINDER_UPDATES_RECORD_TEXT,
   confirmationMessage,
 } from "./consent";
-import { maskPhone, toE164 } from "../pypl-sms/engine";
+import { allowedByOnlyTo, maskPhone, parseOnlyTo, toE164 } from "../pypl-sms/engine";
+
+export { parseOnlyTo };
 import type { ListSubscribeBody, RoezanClient, RoezanErr, SendMessageBody } from "../pypl-sms/roezan";
 
 export const CONSENT_SOURCE = "puppy_finder_form";
+
+/** One form's SMS program: its consent wording, Roezan list and confirmation text. */
+export type SmsProgram = {
+  /** Stored as consent_source; also separates the programs' rows. */
+  consentSource: string;
+  consentVersion: string;
+  updatesRecordText: string;
+  offersRecordText: string;
+  listName: string;
+  /** The Netlify setting holding this program's test allowlist (named in "waiting" notes). */
+  onlyToSetting: string;
+  confirmation: (input: { firstName: string | null; puppyName?: string | null }) => string;
+  /**
+   * Narrows the 24-hour duplicate rule: a recent confirmation only blocks this one
+   * when both rows have the same key (e.g. the same puppy). A row whose key can't
+   * be read counts as the same, so an unclear case never texts twice.
+   * Omitted: one confirmation per number per 24 hours.
+   */
+  duplicateKey?: (rec: Pick<PfRecord, "sourceUrl">) => string | null;
+};
+
+export const PUPPY_FINDER_PROGRAM: SmsProgram = {
+  consentSource: CONSENT_SOURCE,
+  consentVersion: PUPPY_FINDER_SMS_CONSENT_VERSION,
+  updatesRecordText: PUPPY_FINDER_UPDATES_RECORD_TEXT,
+  offersRecordText: PUPPY_FINDER_OFFERS_RECORD_TEXT,
+  listName: PUPPY_FINDER_LIST_NAME,
+  onlyToSetting: "PUPPY_FINDER_SMS_ONLY_TO",
+  confirmation: ({ firstName }) => confirmationMessage(firstName),
+};
 
 /** "sent": on the list and the confirmation was accepted by Roezan. */
 export type PfStatus = "skipped" | "pending" | "in_progress" | "sent" | "failed" | "expired";
@@ -90,19 +128,23 @@ export interface PfStore {
   insert(rec: NewPfRecord): Promise<PfRecord>;
   /** Atomically take a row that is pending, or in_progress but abandoned (claimed before staleBefore). */
   claim(id: string, now: Date, staleBefore: Date): Promise<PfRecord | null>;
-  /** Pending and due, or abandoned in_progress. Oldest first. */
-  listDue(now: Date, staleBefore: Date, limit: number): Promise<PfRecord[]>;
+  /** This program's rows (consent_source) that are pending and due, or abandoned in_progress. Oldest first. */
+  listDue(now: Date, staleBefore: Date, limit: number, consentSource: string): Promise<PfRecord[]>;
   update(id: string, patch: Partial<PfRecord>): Promise<void>;
-  /** Other rows with this number created after `since`, any status. */
-  samePhoneRows(phoneE164: string, since: Date, excludeId: string): Promise<PfRecord[]>;
+  /** Other rows of the same program (consent_source) with this number created after `since`, any status. */
+  samePhoneRows(phoneE164: string, since: Date, excludeId: string, consentSource: string): Promise<PfRecord[]>;
 }
 
 export type PfConfig = {
   /** ROEZAN_API_KEY present and PUPPY_FINDER_SMS_ENABLED=true. */
   enabled: boolean;
-  /** Controlled testing: only these E.164 numbers are sent; others wait. */
+  /**
+   * Controlled testing: only these E.164 numbers are sent; others wait.
+   * undefined = no restriction. An empty list holds everyone (fail-safe:
+   * the setting is filled in but no number in it could be read).
+   */
   onlyTo?: string[];
-  listName: string;
+  program: SmsProgram;
   maxAttempts: number;
   holdMs: number;
   staleAfterMs: number;
@@ -119,7 +161,7 @@ export type PfConfig = {
 const MIN = 60 * 1000;
 export const DEFAULT_PF_CONFIG: PfConfig = {
   enabled: false,
-  listName: PUPPY_FINDER_LIST_NAME,
+  program: PUPPY_FINDER_PROGRAM,
   maxAttempts: 8,
   holdMs: 5 * MIN,
   staleAfterMs: 10 * MIN,
@@ -143,6 +185,8 @@ export type PfInput = {
   lastName?: string | null;
   email?: string | null;
   phone?: string | null;
+  /** The puppy asked about (puppy listing inquiries), for the confirmation text. */
+  puppyName?: string | null;
   /** Checkbox values exactly as submitted. Only literal true counts. */
   updatesConsent: unknown;
   offersConsent: unknown;
@@ -158,8 +202,8 @@ export function idempotencyKeyFor(rec: Pick<PfRecord, "id">): string {
 }
 
 /** Builds the consent record for a Puppy Finder request. Pure. */
-export function buildRecord(input: PfInput, now: Date): NewPfRecord {
-  const versionOk = input.consentVersion === PUPPY_FINDER_SMS_CONSENT_VERSION;
+export function buildRecord(input: PfInput, now: Date, program: SmsProgram = PUPPY_FINDER_PROGRAM): NewPfRecord {
+  const versionOk = input.consentVersion === program.consentVersion;
   const updates = input.updatesConsent === true && versionOk;
   const offers = input.offersConsent === true && versionOk;
   const phoneE164 = toE164(input.phone);
@@ -183,14 +227,14 @@ export function buildRecord(input: PfInput, now: Date): NewPfRecord {
     inquiryId: input.inquiryId,
     contactId: input.contactId ?? null,
     updatesConsent: updates,
-    updatesConsentText: updates ? PUPPY_FINDER_UPDATES_RECORD_TEXT : null,
+    updatesConsentText: updates ? program.updatesRecordText : null,
     updatesConsentVersion: updates ? version : null,
     updatesConsentedAt: updates ? at : null,
     offersConsent: offers,
-    offersConsentText: offers ? PUPPY_FINDER_OFFERS_RECORD_TEXT : null,
+    offersConsentText: offers ? program.offersRecordText : null,
     offersConsentVersion: offers ? version : null,
     offersConsentedAt: offers ? at : null,
-    consentSource: CONSENT_SOURCE,
+    consentSource: program.consentSource,
     sourceUrl: text(input.sourceUrl, 2000),
     consentIp: text(input.ip, 100),
     consentUserAgent: text(input.userAgent, 500),
@@ -200,7 +244,7 @@ export function buildRecord(input: PfInput, now: Date): NewPfRecord {
     email: email && EMAIL_SHAPE.test(email) ? email : null,
     status,
     skipReason,
-    confirmationText: status === "pending" ? confirmationMessage(firstName) : null,
+    confirmationText: status === "pending" ? program.confirmation({ firstName, puppyName: input.puppyName }) : null,
     nextAttemptAt: status === "pending" ? at : null,
   };
 }
@@ -272,15 +316,20 @@ async function readiness(
   if (!cfg.enabled || !client) return { ready: false, reason: "Puppy Finder texts are off (ROEZAN_API_KEY and PUPPY_FINDER_SMS_ENABLED=true are both needed)" };
   const res = await client.getLists();
   if (!res.ok) return { ready: false, reason: `Roezan lists could not be read (${describe(res, "GET lists")})` };
-  const matches = (res.data.lists || []).filter((l) => sameName(String(l.name || ""), cfg.listName));
-  if (matches.length > 1) return { ready: false, reason: `more than one Roezan list is named "${cfg.listName}"; rename or delete the extra one` };
+  const matches = (res.data.lists || []).filter((l) => sameName(String(l.name || ""), cfg.program.listName));
+  if (matches.length > 1) return { ready: false, reason: `more than one Roezan list is named "${cfg.program.listName}"; rename or delete the extra one` };
   if (matches.length === 1) return { ready: true, listId: Number(matches[0].id), created: false };
-  if (!allowCreate || dryRun) return { ready: false, reason: `Roezan list "${cfg.listName}" doesn't exist yet${dryRun ? " (a real run creates it)" : "; the scheduler creates it on its next run"}` };
-  const made = await client.createList(cfg.listName);
+  if (!allowCreate || dryRun) return { ready: false, reason: `Roezan list "${cfg.program.listName}" doesn't exist yet${dryRun ? " (a real run creates it)" : "; the scheduler creates it on its next run"}` };
+  const made = await client.createList(cfg.program.listName);
   if (!made.ok || typeof made.data.id !== "number") {
-    return { ready: false, reason: made.ok ? "Roezan list creation returned no id" : `Roezan list "${cfg.listName}" could not be created (${describe(made, "POST lists")})` };
+    return { ready: false, reason: made.ok ? "Roezan list creation returned no id" : `Roezan list "${cfg.program.listName}" could not be created (${describe(made, "POST lists")})` };
   }
   return { ready: true, listId: made.data.id, created: made.data.created === true };
+}
+
+/** No allowlist: everyone. An allowlist (even an empty, unreadable one): only its numbers. */
+function allowedByTestList(rec: PfRecord, cfg: PfConfig): boolean {
+  return allowedByOnlyTo(cfg.onlyTo, rec.phoneE164);
 }
 
 function expiredReason(rec: PfRecord, now: Date, cfg: PfConfig): string | null {
@@ -290,14 +339,16 @@ function expiredReason(rec: PfRecord, now: Date, cfg: PfConfig): string | null {
 async function processRow(rec: PfRecord, ctx: Ctx): Promise<Outcome> {
   const { store, cfg, now, listId } = ctx;
   if (rec.status !== "pending" && rec.status !== "in_progress") return "not_claimed";
+  // Another program's row never goes to this program's list.
+  if (rec.consentSource !== cfg.program.consentSource) return "not_claimed";
 
   const exp = expiredReason(rec, now, cfg);
   if (exp) {
     await store.update(rec.id, { status: "expired", lastError: exp, nextAttemptAt: null, claimedAt: null });
     return "expired";
   }
-  if (cfg.onlyTo?.length && !cfg.onlyTo.includes(rec.phoneE164 || "")) {
-    const msg = "waiting: number is not in PUPPY_FINDER_SMS_ONLY_TO";
+  if (!allowedByTestList(rec, cfg)) {
+    const msg = cfg.onlyTo?.length ? `waiting: number is not in ${cfg.program.onlyToSetting}` : `waiting: ${cfg.program.onlyToSetting} is set but has no readable number, so everyone waits`;
     if (rec.lastError !== msg) await store.update(rec.id, { lastError: msg, nextAttemptAt: iso(new Date(now.getTime() + cfg.holdMs)) });
     return "held";
   }
@@ -312,9 +363,19 @@ async function processRow(rec: PfRecord, ctx: Ctx): Promise<Outcome> {
     return "held";
   };
 
-  // Same number recently: one confirmation per person per 24 hours (double submits, quick resubmits).
-  const siblings = await store.samePhoneRows(claimed.phoneE164!, new Date(now.getTime() - cfg.duplicateWindowMs), claimed.id);
-  const recent = siblings.find((s) => s.status === "sent" && s.confirmationSentAt && now.getTime() - Date.parse(s.confirmationSentAt) < cfg.duplicateWindowMs);
+  // Same number recently: one confirmation per person per 24 hours (double submits, quick resubmits),
+  // or per person and puppy when the program has a duplicate key.
+  const siblings = await store.samePhoneRows(claimed.phoneE164!, new Date(now.getTime() - cfg.duplicateWindowMs), claimed.id, claimed.consentSource);
+  const keyOf = cfg.program.duplicateKey;
+  const myKey = keyOf ? keyOf(claimed) : null;
+  const sameSubject = (s: PfRecord) => {
+    if (!keyOf || myKey === null) return true;
+    const k = keyOf(s);
+    return k === null || k === myKey;
+  };
+  const recent = siblings.find(
+    (s) => s.status === "sent" && s.confirmationSentAt && now.getTime() - Date.parse(s.confirmationSentAt) < cfg.duplicateWindowMs && sameSubject(s),
+  );
   if (recent) {
     await store.update(claimed.id, {
       status: "skipped",
@@ -428,7 +489,7 @@ export async function recordAndSync(
 ): Promise<{ record: PfRecord | null; outcome: Outcome | "not_ready" | "error"; reason?: string }> {
   let record: PfRecord;
   try {
-    record = await store.insert(buildRecord(input, now));
+    record = await store.insert(buildRecord(input, now, cfg.program));
   } catch (err) {
     log("error", `consent record for inquiry ${input.inquiryId} not saved: ${err instanceof Error ? err.message : "unknown"}`);
     return { record: null, outcome: "error" };
@@ -475,16 +536,16 @@ export async function runSyncCycle(
   summary.listId = r.listId;
   if (r.created) {
     summary.listCreated = true;
-    log("info", `created Roezan list "${cfg.listName}" (${r.listId})`);
+    log("info", `created Roezan list "${cfg.program.listName}" (${r.listId})`);
   }
 
   const staleBefore = new Date(opts.now.getTime() - cfg.staleAfterMs);
-  const due = await store.listDue(opts.now, staleBefore, cfg.batchLimit);
+  const due = await store.listDue(opts.now, staleBefore, cfg.batchLimit, cfg.program.consentSource);
   summary.considered = due.length;
 
   if (opts.dryRun) {
     summary.plan = due
-      .filter((rec) => !expiredReason(rec, opts.now, cfg) && (!cfg.onlyTo?.length || cfg.onlyTo.includes(rec.phoneE164 || "")))
+      .filter((rec) => !expiredReason(rec, opts.now, cfg) && allowedByTestList(rec, cfg))
       .map((rec) => ({ id: rec.id, phone: maskPhone(rec.phoneE164), attempts: rec.attempts }));
     return summary;
   }

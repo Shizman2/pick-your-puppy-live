@@ -29,6 +29,15 @@ import {
   confirmationMessage,
 } from "./consent";
 import { RoezanClient, type FetchLike } from "../pypl-sms/roezan";
+import { PUPPY_INQUIRY_PROGRAM, puppyKeyFromSourceUrl } from "../puppy-inquiry-sms/program";
+import {
+  PUPPY_INQUIRY_OFFERS_TEXT,
+  PUPPY_INQUIRY_SMS_CONSENT_VERSION,
+  PUPPY_INQUIRY_UPDATES_RECORD_TEXT,
+  PUPPY_INQUIRY_UPDATES_TEXT,
+  inquiryConfirmationMessage,
+} from "../puppy-inquiry-sms/consent";
+import { PUPPY_FINDER_PROGRAM, parseOnlyTo } from "./engine";
 
 const API_KEY = "test-key-should-never-leak";
 const NOW = new Date("2026-12-20T15:00:00.000Z");
@@ -74,8 +83,9 @@ class MemoryStore implements PfStore {
     this.check(r);
     return { ...r };
   }
-  async listDue(now: Date, staleBefore: Date, limit: number) {
+  async listDue(now: Date, staleBefore: Date, limit: number, consentSource: string) {
     return [...this.rows.values()]
+      .filter((r) => r.consentSource === consentSource)
       .filter(
         (r) =>
           (r.status === "pending" && !!r.nextAttemptAt && Date.parse(r.nextAttemptAt) <= now.getTime()) ||
@@ -89,9 +99,9 @@ class MemoryStore implements PfStore {
     Object.assign(r, patch);
     this.check(r);
   }
-  async samePhoneRows(phoneE164: string, since: Date, excludeId: string) {
+  async samePhoneRows(phoneE164: string, since: Date, excludeId: string, consentSource: string) {
     return [...this.rows.values()]
-      .filter((r) => r.phoneE164 === phoneE164 && Date.parse(r.createdAt) >= since.getTime() && r.id !== excludeId)
+      .filter((r) => r.consentSource === consentSource && r.phoneE164 === phoneE164 && Date.parse(r.createdAt) >= since.getTime() && r.id !== excludeId)
       .map((r) => ({ ...r }));
   }
   /** Mirrors the check constraints in supabase/047. */
@@ -556,7 +566,176 @@ describe("wiring", () => {
     assert.equal((route.match(/recordPuppyFinderSms\(/g) || []).length, 1);
   });
 
+  it("Puppy Finder form: 'Stay updated by text' heading before the two optional boxes", () => {
+    const form = readFileSync("app/(public)/puppy-finder/FinderForm.tsx", "utf8");
+    const h = form.indexOf("Stay updated by text (optional)");
+    assert.ok(h > 0 && h < form.indexOf('name="sms_puppy_finder_updates"'));
+    assert.match(form, /You can send your request without them\./);
+  });
+
   it("Pick Your Puppy Live text reminders are still only for pypl registrations", () => {
     assert.match(route, /if \(inquiryType === "pypl" && eventSlug\)[\s\S]*recordPyplSmsRegistration/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Puppy listing inquiries: same engine, own program ("Puppy Inquiries" list).
+
+const PI_LIST_ID = 9800;
+const PI_CFG: PfConfig = { ...DEFAULT_PF_CONFIG, enabled: true, program: PUPPY_INQUIRY_PROGRAM };
+const piInput = (over: Partial<PfInput> = {}): PfInput =>
+  input({ consentVersion: PUPPY_INQUIRY_SMS_CONSENT_VERSION, puppyName: "Nick", sourceUrl: "https://thepuppyplugs.com/puppies/nick-shipoo/contact", ...over });
+
+describe("puppy listing inquiries", () => {
+  beforeEach(() => {
+    roezan.lists.push({ id: PI_LIST_ID, name: "Puppy Inquiries" });
+  });
+
+  it("consent wording: Roezan template for Puppy Inquiry Updates; Offers identical to Puppy Finder", () => {
+    assert.equal(
+      PUPPY_INQUIRY_UPDATES_TEXT,
+      "Please send me Puppy Inquiry update text messages. By clicking the checkbox, you agree to receive Puppy Inquiry update text messages from The Puppy Plugs. Message & Data Rates May Apply. Message frequency varies. Text HELP for help. Text STOP to stop.",
+    );
+    assert.equal(PUPPY_INQUIRY_OFFERS_TEXT, PUPPY_FINDER_OFFERS_TEXT);
+  });
+
+  it("confirmation names the puppy, carries the disclosures, and never suggests a reservation", () => {
+    const m = inquiryConfirmationMessage("Jordan", "Nick");
+    assert.match(m, /^The Puppy Plugs: Thanks, Jordan! We got your inquiry about Nick and you're subscribed to Puppy Inquiry Updates\./);
+    for (const p of [/Msg frequency varies/, /Msg & data rates may apply/, /Reply HELP for help/, /STOP to opt out/]) assert.match(m, p);
+    assert.doesNotMatch(m, /reserv|hold|held|yours|secured/i);
+    assert.ok(m.length <= 306, String(m.length));
+    assert.match(inquiryConfirmationMessage("Jo", ""), /inquiry about your puppy/);
+    assert.match(inquiryConfirmationMessage("Jo", "<script>Max</script>2"), /inquiry about scriptMaxscript and/);
+  });
+
+  it("subscribes to Puppy Inquiries (never the Puppy Finder list) and sends the puppy confirmation once", async () => {
+    const res = await recordAndSync(store, client, PI_CFG, piInput(), NOW);
+    assert.equal(res.outcome, "sent");
+    const row = store.only();
+    assert.equal(row.consentSource, "puppy_inquiry_form");
+    assert.equal(row.updatesConsentText, PUPPY_INQUIRY_UPDATES_RECORD_TEXT);
+    assert.equal(row.roezanListId, PI_LIST_ID);
+    assert.equal((roezan.subscribes()[0].body as { list: string }).list, String(PI_LIST_ID));
+    assert.equal((roezan.sends()[0].body as { message: string }).message, inquiryConfirmationMessage("Jordan", "Nick"));
+    assert.equal(roezan.textsDelivered(), 1);
+  });
+
+  it("a Puppy Finder consent version on this form records no consent", () => {
+    const r = buildRecord(piInput({ consentVersion: PUPPY_FINDER_SMS_CONSENT_VERSION }), NOW, PUPPY_INQUIRY_PROGRAM);
+    assert.equal(r.updatesConsent, false);
+    assert.equal(r.skipReason, "consent_version_mismatch");
+  });
+
+  it("marketing only is recorded, nothing sent", async () => {
+    const res = await recordAndSync(store, client, PI_CFG, piInput({ updatesConsent: false, offersConsent: true }), NOW);
+    assert.equal(res.outcome, "skipped");
+    assert.equal(store.only().offersConsent, true);
+    assert.equal(roezan.calls.length, 0);
+  });
+
+  it("respects an existing opt-out", async () => {
+    roezan.addContact(PHONE, { opted_in: 0 });
+    const res = await recordAndSync(store, client, PI_CFG, piInput(), NOW);
+    assert.equal(res.outcome, "skipped");
+    assert.equal(store.only().skipReason, "roezan_opted_out");
+    assert.equal(roezan.sends().length, 0);
+  });
+
+  it("duplicates are per number and puppy: same puppy within 24h is not texted again; a different puppy is; Puppy Finder texts don't count", async () => {
+    await recordAndSync(store, client, CFG, input(), NOW);
+    const at = (m: number) => (store.clock = new Date(NOW.getTime() + m * MIN));
+    assert.equal((await recordAndSync(store, client, PI_CFG, piInput(), at(1))).outcome, "sent");
+    const again = await recordAndSync(store, client, PI_CFG, piInput({ sourceUrl: "https://thepuppyplugs.com/puppies/Nick-Shipoo/contact?utm_source=fb" }), at(2));
+    assert.equal(again.outcome, "skipped");
+    assert.equal([...store.rows.values()][2].skipReason, "confirmation_sent_recently");
+    const nora = await recordAndSync(store, client, PI_CFG, piInput({ puppyName: "Nora", sourceUrl: "https://thepuppyplugs.com/puppies/nora-poodle/contact" }), at(3));
+    assert.equal(nora.outcome, "sent");
+    assert.equal(roezan.sends().length, 3);
+    assert.match((roezan.sends()[2].body as { message: string }).message, /inquiry about Nora/);
+    // A day later the same puppy may be confirmed again.
+    assert.equal((await recordAndSync(store, client, PI_CFG, piInput(), at(24 * 60 + 2))).outcome, "sent");
+  });
+
+  it("when the puppy can't be read from the page, it counts as the same puppy (never a second text)", async () => {
+    assert.equal((await recordAndSync(store, client, PI_CFG, piInput(), NOW)).outcome, "sent");
+    store.clock = new Date(NOW.getTime() + MIN);
+    const unclear = await recordAndSync(store, client, PI_CFG, piInput({ puppyName: "Nora", sourceUrl: null }), store.clock);
+    assert.equal(unclear.outcome, "skipped");
+    assert.equal(roezan.sends().length, 1);
+  });
+
+  it("puppy key: the listing slug from the page address", () => {
+    assert.equal(puppyKeyFromSourceUrl("https://thepuppyplugs.com/puppies/Nick-Shipoo/contact?x=1#f"), "nick-shipoo");
+    assert.equal(puppyKeyFromSourceUrl("/puppies/nora-poodle/contact"), "nora-poodle");
+    assert.equal(puppyKeyFromSourceUrl("https://thepuppyplugs.com/puppy-finder"), null);
+    assert.equal(puppyKeyFromSourceUrl(null), null);
+    assert.equal(PUPPY_FINDER_PROGRAM.duplicateKey, undefined, "Puppy Finder stays one per number");
+  });
+
+  it("each scheduler only works its own program's rows", async () => {
+    await store.insert(buildRecord(input(), NOW));
+    await store.insert(buildRecord(piInput({ phone: "+16095550102" }), NOW, PUPPY_INQUIRY_PROGRAM));
+    const pf = await runSyncCycle(store, client, CFG, { now: new Date(NOW.getTime() + MIN) });
+    assert.equal(pf.considered, 1);
+    assert.deepEqual(roezan.subscribes().map((c) => (c.body as { list: string }).list), [String(PF_LIST_ID)]);
+    const pi = await runSyncCycle(store, client, PI_CFG, { now: new Date(NOW.getTime() + 2 * MIN) });
+    assert.equal(pi.considered, 1);
+    assert.deepEqual(roezan.subscribes().map((c) => (c.body as { list: string }).list), [String(PF_LIST_ID), String(PI_LIST_ID)]);
+  });
+
+  it("creates the Puppy Inquiries list by name when missing (scheduler only)", async () => {
+    roezan.lists = roezan.lists.filter((l) => l.id !== PI_LIST_ID);
+    assert.equal((await recordAndSync(store, client, PI_CFG, piInput(), NOW)).outcome, "not_ready");
+    const sum = await runSyncCycle(store, client, PI_CFG, { now: new Date(NOW.getTime() + MIN) });
+    assert.equal(sum.listCreated, true);
+    assert.deepEqual(roezan.of("/api/integrations/lists").filter((c) => c.method === "POST").map((c) => c.body), [{ name: "Puppy Inquiries" }]);
+  });
+});
+
+describe("fail-safe test allowlist", () => {
+  it("unset or blank: no restriction; readable numbers: only those; set but unreadable: everyone waits", () => {
+    assert.equal(parseOnlyTo(undefined), undefined);
+    assert.equal(parseOnlyTo("  "), undefined);
+    assert.deepEqual(parseOnlyTo("(609) 440-6809, +1 215 555 0123"), ["+16094406809", "+12155550123"]);
+    assert.deepEqual(parseOnlyTo("my phone"), []);
+  });
+
+  it("an unreadable allowlist holds the text and says why", async () => {
+    roezan.lists.push({ id: PI_LIST_ID, name: "Puppy Inquiries" });
+    const res = await recordAndSync(store, client, { ...PI_CFG, onlyTo: parseOnlyTo("12345") }, piInput(), NOW);
+    assert.equal(res.outcome, "held");
+    assert.equal(roezan.sends().length, 0);
+    assert.match(store.only().lastError || "", /PUPPY_INQUIRY_SMS_ONLY_TO is set but has no readable number/);
+  });
+});
+
+describe("puppy inquiry wiring", () => {
+  const route = readFileSync("app/api/inquire/route.ts", "utf8");
+  const panel = readFileSync("app/(public)/puppies/[slug]/contact/PuppyContactPanel.tsx", "utf8");
+  const buttons = readFileSync("app/(public)/puppies/[slug]/PuppyContactButtons.tsx", "utf8");
+
+  it("runs only for puppy_interest submissions from the form with the consent boxes, as best-effort", () => {
+    assert.match(route, /if \(inquiryType === "puppy_interest" && body\.consentVersion !== undefined\) \{\s*await bestEffort\("puppy inquiry sms"/);
+    assert.match(route, /puppyName: typeof body\.puppyName === "string"/);
+  });
+
+  it("form: two optional unchecked boxes with both links; still submittable without them", () => {
+    assert.match(panel, /const \[smsUpdates, setSmsUpdates\] = useState\(false\);\s*const \[smsOffers, setSmsOffers\] = useState\(false\);/);
+    assert.equal((panel.match(/<SmsConsentBox/g) || []).length, 2);
+    assert.doesNotMatch(panel, /<SmsConsentBox[^>]*required/);
+    assert.doesNotMatch(panel, /if \(!smsUpdates/);
+    assert.match(panel, /Stay updated by text \(optional\)/);
+    assert.match(panel, /consentVersion: PUPPY_INQUIRY_SMS_CONSENT_VERSION/);
+    assert.match(panel, /doesn&rsquo;t reserve \{puppyName\}/);
+    assert.match(panel, /PUPPY_INQUIRY_SMS_PRIVACY_URL[\s\S]*PUPPY_INQUIRY_SMS_TERMS_URL/);
+  });
+
+  it("listing: I'm Interested links to the puppy's form; Call stays; no sms: link", () => {
+    assert.match(buttons, /href=\{`\/puppies\/\$\{slug\}\/contact`\}/);
+    assert.match(buttons, /I&rsquo;m Interested in \{label\}/);
+    assert.match(buttons, /Call About \{label\}/);
+    const component = buttons.slice(buttons.indexOf("export default function PuppyContactButtons"));
+    assert.doesNotMatch(component, /sms:|buildSmsHref|Text About/);
   });
 });

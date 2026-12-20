@@ -178,10 +178,11 @@ export default async function PuppyDetailPage({ params }: { params: { slug: stri
           <FavoriteButton puppyId={puppy.id} initialCount={favoritesCount} size="stat" />
         </div>
 
-        {/* Text (primary) + Call - straight to the device, no contact page. */}
+        {/* I'm Interested (primary, the puppy's inquiry form) + Call (secondary). */}
         {!isSold && (
           <PuppyContactButtons
             puppyId={puppy.id}
+            slug={puppy.slug}
             name={puppy.name}
             breed={puppy.breed}
             gender={puppy.gender}

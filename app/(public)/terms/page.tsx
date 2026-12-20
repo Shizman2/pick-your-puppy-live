@@ -111,6 +111,13 @@ const SECTIONS: LegalSection[] = [
           confirmation that we received it and updates about your puppy search.
         </p>
 
+        <h4>Puppy Inquiry Updates</h4>
+        <p>
+          If you opt in to Puppy Inquiry Updates when sending us a message about a puppy, you consent to receive
+          non-marketing text messages from The Puppy Plugs about your inquiry, including a confirmation that we
+          received it and updates about the puppy you asked about. Sending an inquiry does not reserve a puppy.
+        </p>
+
         <h4>Offers &amp; Puppy Updates</h4>
         <p>
           If you separately opt in to Offers &amp; Puppy Updates, you consent to receive marketing text messages

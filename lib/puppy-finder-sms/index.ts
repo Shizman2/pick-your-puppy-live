@@ -1,7 +1,6 @@
 import "server-only";
-import { toE164 } from "../pypl-sms/engine";
 import { RoezanClient } from "../pypl-sms/roezan";
-import { DEFAULT_PF_CONFIG, recordAndSync, runSyncCycle, type PfConfig, type PfInput } from "./engine";
+import { DEFAULT_PF_CONFIG, PUPPY_FINDER_PROGRAM, parseOnlyTo, recordAndSync, runSyncCycle, type PfConfig, type PfInput } from "./engine";
 import { SupabasePfStore } from "./supabaseStore";
 
 /**
@@ -11,20 +10,18 @@ import { SupabasePfStore } from "./supabaseStore";
  *                              are still recorded; eligible rows wait and go out once it is switched on
  *                              (within 23 hours of the request).
  *   PUPPY_FINDER_SMS_ONLY_TO   optional comma-separated numbers for a controlled live test; everyone else waits.
+ *                              Fail-safe: if it is set but no number in it can be read, everyone waits.
  *   ROEZAN_API_BASE_URL        optional, default https://app.roezan.com (local testing against a mock).
  *
  * Independent of ROEZAN_SYNC_ENABLED / ROEZAN_SMS_ONLY_TO, which control Pick Your Puppy Live only.
  */
 
 function config(): PfConfig {
-  const onlyTo = (process.env.PUPPY_FINDER_SMS_ONLY_TO || "")
-    .split(",")
-    .map((s) => toE164(s))
-    .filter((s): s is string => !!s);
   return {
     ...DEFAULT_PF_CONFIG,
+    program: PUPPY_FINDER_PROGRAM,
     enabled: !!process.env.ROEZAN_API_KEY && process.env.PUPPY_FINDER_SMS_ENABLED === "true",
-    onlyTo: onlyTo.length ? onlyTo : undefined,
+    onlyTo: parseOnlyTo(process.env.PUPPY_FINDER_SMS_ONLY_TO),
   };
 }
 

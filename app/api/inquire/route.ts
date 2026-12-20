@@ -6,6 +6,7 @@ import { saveInquiryCore } from "../../../lib/inquiryCoreWrite";
 import { sendPyplConfirmation } from "../../../lib/pypl-email";
 import { recordPyplSmsRegistration } from "../../../lib/pypl-sms";
 import { recordPuppyFinderSms } from "../../../lib/puppy-finder-sms";
+import { recordPuppyInquirySms } from "../../../lib/puppy-inquiry-sms";
 import { attachClickAttributionToContact, AFFILIATE_CLICK_COOKIE } from "../../../lib/affiliateAttribution";
 import { linkFavoritesToContact } from "../../../lib/favorites";
 import { calculateScoreBump, clampScore } from "../../../lib/leadScore";
@@ -406,6 +407,30 @@ export async function POST(request: NextRequest) {
         lastName,
         email,
         phone,
+        updatesConsent: body.smsInquiryConsent,
+        offersConsent: body.smsMarketingConsent,
+        consentVersion: body.consentVersion,
+        sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : null,
+        ip: request.headers.get("x-nf-client-connection-ip") || (ip !== "unknown" ? ip.split(",")[0].trim() : "") || null,
+        userAgent: request.headers.get("user-agent"),
+      })
+    );
+  }
+
+  // 6d. Puppy listing inquiry: same as 6c with the "Puppy Inquiries" list and
+  //  a confirmation naming the puppy. Only when the form showed the Puppy
+  //  Inquiry consent boxes (it sends their wording version); other
+  //  puppy_interest submissions keep working exactly as before.
+  if (inquiryType === "puppy_interest" && body.consentVersion !== undefined) {
+    await bestEffort("puppy inquiry sms", () =>
+      recordPuppyInquirySms({
+        inquiryId,
+        contactId: contact.id,
+        firstName,
+        lastName,
+        email,
+        phone,
+        puppyName: typeof body.puppyName === "string" ? body.puppyName : null,
         updatesConsent: body.smsInquiryConsent,
         offersConsent: body.smsMarketingConsent,
         consentVersion: body.consentVersion,
