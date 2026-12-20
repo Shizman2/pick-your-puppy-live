@@ -362,3 +362,13 @@ label {
   font-weight: 600;
 }
 
+
+/* Optional SMS consent boxes (same look as the other checkbox rows). */
+.sms-consent-row input {
+  flex-shrink: 0; /* keep the box full size next to the long disclosure */
+}
+.sms-consent-row a {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+}

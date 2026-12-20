@@ -7,6 +7,8 @@
  *   GET  /api/integrations/contacts?phone=...    one contact by phone (opt-in state)
  *   GET  /api/integrations/contacts/{id}/lists   lists a contact is subscribed to
  *   POST /api/integrations/lists/subscribe       create/subscribe a contact to a list
+ *   POST /api/integrations/lists                 create a list by name (returns the existing one if the name is taken)
+ *   POST /api/integrations/message/send          send one text (Puppy Finder confirmation), with an Idempotency-Key
  *
  * Auth is the account API key in the `x-api-key` header. The key is passed
  * in by the caller (from ROEZAN_API_KEY on the server) and is never logged,
@@ -33,6 +35,15 @@ export type RoezanContact = {
 export type ListSubscribeBody = {
   phone: string;
   list: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+};
+
+/** Message body for POST /message/send. Only documented fields. */
+export type SendMessageBody = {
+  phone: string;
+  message: string;
   firstName?: string;
   lastName?: string;
   email?: string;
@@ -89,11 +100,26 @@ export class RoezanClient {
     return this.request("POST", "/api/integrations/lists/subscribe", body);
   }
 
-  private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<RoezanResult<T>> {
+  /** 201 created, 200 a list with this name (any case) already existed: { id, name, created }. */
+  createList(name: string): Promise<RoezanResult<{ id?: number; name?: string; created?: boolean }>> {
+    return this.request("POST", "/api/integrations/lists", { name });
+  }
+
+  /**
+   * 202 queued. Roezan replays the first answer for a repeat with the same
+   * Idempotency-Key (for 24 hours), so a retry never sends a second text.
+   * 409: the first request with this key is still in flight.
+   */
+  sendMessage(body: SendMessageBody, idempotencyKey: string): Promise<RoezanResult<unknown>> {
+    return this.request("POST", "/api/integrations/message/send", body, { "Idempotency-Key": idempotencyKey });
+  }
+
+  private async request<T>(method: "GET" | "POST", path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<RoezanResult<T>> {
     const base = (this.opts.baseUrl || ROEZAN_DEFAULT_BASE_URL).replace(/\/+$/, "");
     const doFetch = this.opts.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
     const headers: Record<string, string> = { "x-api-key": this.apiKey, Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (extraHeaders) Object.assign(headers, extraHeaders);
 
     let timeoutMs = this.opts.timeoutMs ?? 8000;
     if (this.opts.deadlineAt !== undefined) timeoutMs = Math.min(timeoutMs, this.opts.deadlineAt - Date.now());

@@ -104,6 +104,13 @@ const SECTIONS: LegalSection[] = [
           Plugs concerning your puppy inquiry, including responses and related service updates.
         </p>
 
+        <h4>Puppy Finder Updates</h4>
+        <p>
+          If you opt in to Puppy Finder Updates when submitting a Puppy Finder request, you consent to receive
+          non-marketing text messages from The Puppy Plugs about your Puppy Finder request, including a
+          confirmation that we received it and updates about your puppy search.
+        </p>
+
         <h4>Offers &amp; Puppy Updates</h4>
         <p>
           If you separately opt in to Offers &amp; Puppy Updates, you consent to receive marketing text messages
@@ -221,7 +228,7 @@ export default function TermsPage() {
     <div className="legal-page">
       <div className="legal-hero">
         <h1>Terms &amp; Conditions</h1>
-        <p className="legal-updated">Last updated: December 18, 2026</p>
+        <p className="legal-updated">Last updated: December 20, 2026</p>
         <p className="legal-intro">
           Welcome to ThePuppyPlugs.com. These Terms &amp; Conditions govern your use of The Puppy Plugs website and
           services. By using this website, you agree to these Terms &amp; Conditions.

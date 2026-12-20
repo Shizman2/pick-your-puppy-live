@@ -2,6 +2,15 @@
 
 import { useState } from "react";
 import PhoneInput from "../../../components/PhoneInput";
+import {
+  PUPPY_FINDER_OFFERS_LABEL,
+  PUPPY_FINDER_OFFERS_TEXT,
+  PUPPY_FINDER_SMS_CONSENT_VERSION,
+  PUPPY_FINDER_SMS_PRIVACY_URL,
+  PUPPY_FINDER_SMS_TERMS_URL,
+  PUPPY_FINDER_UPDATES_LABEL,
+  PUPPY_FINDER_UPDATES_TEXT,
+} from "../../../lib/puppy-finder-sms/consent";
 
 type RadioGroupName = "gender" | "altBreed" | "delivery";
 
@@ -23,6 +32,10 @@ export default function FinderForm() {
   const [notes, setNotes] = useState("");
   const [readyToSearch, setReadyToSearch] = useState(false);
   const [consent, setConsent] = useState(false);
+  // Optional A2P SMS consents: separate from each other and from `consent`,
+  // never required, unchecked by default.
+  const [smsUpdates, setSmsUpdates] = useState(false);
+  const [smsOffers, setSmsOffers] = useState(false);
   const [website, setWebsite] = useState(""); // honeypot
 
   const [error, setError] = useState("");
@@ -69,6 +82,10 @@ export default function FinderForm() {
       setError("Please check the box consenting to be contacted before submitting.");
       return;
     }
+    if ((smsUpdates || smsOffers) && !phone.trim()) {
+      setError("Please enter your mobile number to get text messages, or uncheck the text message boxes.");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -94,6 +111,9 @@ export default function FinderForm() {
           notes: notes.trim(),
           readyToStartSearch: readyToSearch,
           consentToContact: consent,
+          smsInquiryConsent: smsUpdates,
+          smsMarketingConsent: smsOffers,
+          consentVersion: PUPPY_FINDER_SMS_CONSENT_VERSION,
           website,
           sourceUrl: typeof window !== "undefined" ? window.location.href : "/puppy-finder",
         }),
@@ -279,9 +299,25 @@ export default function FinderForm() {
       <div className="form-field">
         <label className="checkbox-row">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} required />
-          I agree to be contacted by phone, text, or email about my Puppy Finder request.
+          {/* Text messages have their own optional boxes below: SMS consent can't
+              share a box with other channels or be required. */}
+          I agree to be contacted by phone or email about my Puppy Finder request.
         </label>
       </div>
+      <SmsConsentBox
+        name="sms_puppy_finder_updates"
+        label={PUPPY_FINDER_UPDATES_LABEL}
+        text={PUPPY_FINDER_UPDATES_TEXT}
+        checked={smsUpdates}
+        onChange={setSmsUpdates}
+      />
+      <SmsConsentBox
+        name="sms_offers_puppy_updates"
+        label={PUPPY_FINDER_OFFERS_LABEL}
+        text={PUPPY_FINDER_OFFERS_TEXT}
+        checked={smsOffers}
+        onChange={setSmsOffers}
+      />
 
       <button className="pp-btn-primary" onClick={handleSubmit} disabled={submitting}>
         {submitting ? "Submitting..." : "START MY PUPPY SEARCH →"}
@@ -289,6 +325,41 @@ export default function FinderForm() {
       <div style={{ textAlign: "center", fontSize: 11, color: "var(--pp-muted)", fontWeight: 600, marginTop: 10 }}>
         🔒 Your information is safe and secure.
       </div>
+    </div>
+  );
+}
+
+/** One optional SMS consent: its own checkbox, label, full disclosure and both legal links. */
+function SmsConsentBox({
+  name,
+  label,
+  text,
+  checked,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  text: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <div className="form-field">
+      <label className="checkbox-row sms-consent-row">
+        <input type="checkbox" name={name} checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <span>
+          <span className="checkbox-row-main">{label}</span>
+          <span className="checkbox-row-sub">
+            {text}{" "}
+            <a href={PUPPY_FINDER_SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+              Privacy Policy
+            </a>{" "}
+            <a href={PUPPY_FINDER_SMS_TERMS_URL} target="_blank" rel="noopener noreferrer">
+              Terms &amp; Conditions
+            </a>
+          </span>
+        </span>
+      </label>
     </div>
   );
 }

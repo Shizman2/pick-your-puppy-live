@@ -5,6 +5,7 @@ import { completeKeywordLead } from "../../../lib/roezan-keyword";
 import { saveInquiryCore } from "../../../lib/inquiryCoreWrite";
 import { sendPyplConfirmation } from "../../../lib/pypl-email";
 import { recordPyplSmsRegistration } from "../../../lib/pypl-sms";
+import { recordPuppyFinderSms } from "../../../lib/puppy-finder-sms";
 import { attachClickAttributionToContact, AFFILIATE_CLICK_COOKIE } from "../../../lib/affiliateAttribution";
 import { linkFavoritesToContact } from "../../../lib/favorites";
 import { calculateScoreBump, clampScore } from "../../../lib/leadScore";
@@ -388,6 +389,31 @@ export async function POST(request: NextRequest) {
           )
         : Promise.resolve(),
     ]);
+  }
+
+  // 6c. Puppy Finder: both optional SMS consents are recorded (ticked or not)
+  //  and, only with Puppy Finder Updates consent and a mobile number, the
+  //  person is added to the "Puppy Finder" Roezan list and sent one
+  //  confirmation text. Bounded and best-effort; anything not finished here is
+  //  retried by app/api/cron/puppy-finder-sms, never sent twice. Never adds
+  //  anyone to a Pick Your Puppy Live list or event.
+  if (inquiryType === "puppy_finder") {
+    await bestEffort("puppy finder sms", () =>
+      recordPuppyFinderSms({
+        inquiryId,
+        contactId: contact.id,
+        firstName,
+        lastName,
+        email,
+        phone,
+        updatesConsent: body.smsInquiryConsent,
+        offersConsent: body.smsMarketingConsent,
+        consentVersion: body.consentVersion,
+        sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : null,
+        ip: request.headers.get("x-nf-client-connection-ip") || (ip !== "unknown" ? ip.split(",")[0].trim() : "") || null,
+        userAgent: request.headers.get("user-agent"),
+      })
+    );
   }
 
   // 7. Admin push notification - alert layer only, never blocks or fails

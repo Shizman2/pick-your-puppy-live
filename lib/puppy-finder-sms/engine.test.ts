@@ -1,0 +1,562 @@
+/**
+ * Puppy Finder -> Roezan tests: consent records, the "Puppy Finder" list and
+ * the one confirmation text. Roezan is always mocked: no real API calls, no
+ * texts. Run: npm run test:pfsms
+ */
+import { describe, it, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  DEFAULT_PF_CONFIG,
+  buildRecord,
+  idempotencyKeyFor,
+  recordAndSync,
+  runSyncCycle,
+  type NewPfRecord,
+  type PfConfig,
+  type PfInput,
+  type PfRecord,
+  type PfStore,
+} from "./engine";
+import {
+  PUPPY_FINDER_OFFERS_LABEL,
+  PUPPY_FINDER_OFFERS_RECORD_TEXT,
+  PUPPY_FINDER_OFFERS_TEXT,
+  PUPPY_FINDER_SMS_CONSENT_VERSION,
+  PUPPY_FINDER_UPDATES_LABEL,
+  PUPPY_FINDER_UPDATES_RECORD_TEXT,
+  PUPPY_FINDER_UPDATES_TEXT,
+  confirmationMessage,
+} from "./consent";
+import { RoezanClient, type FetchLike } from "../pypl-sms/roezan";
+
+const API_KEY = "test-key-should-never-leak";
+const NOW = new Date("2026-12-20T15:00:00.000Z");
+const PHONE = "+16094406809";
+const PF_LIST_ID = 9700;
+const PYPL_LIST_ID = 9488;
+const MIN = 60 * 1000;
+
+/** In-memory PfStore with the Supabase store's claim/listDue rules and the table's check constraints. */
+class MemoryStore implements PfStore {
+  rows = new Map<string, PfRecord>();
+  private n = 0;
+  failInsert = false;
+  clock = NOW;
+
+  async insert(rec: NewPfRecord) {
+    if (this.failInsert) throw new Error("db down");
+    for (const r of this.rows.values()) if (rec.inquiryId && r.inquiryId === rec.inquiryId) throw new Error("duplicate key");
+    const row: PfRecord = {
+      ...rec,
+      id: `00000000-0000-4000-8000-${String(++this.n).padStart(12, "0")}`,
+      roezanListId: null,
+      roezanContactId: null,
+      listStatus: null,
+      confirmationSentAt: null,
+      attempts: 0,
+      claimedAt: null,
+      lastError: null,
+      lastHttpStatus: null,
+      createdAt: this.clock.toISOString(),
+    };
+    this.check(row);
+    this.rows.set(row.id, row);
+    return { ...row };
+  }
+  async claim(id: string, now: Date, staleBefore: Date) {
+    const r = this.rows.get(id);
+    if (!r) return null;
+    const stale = r.status === "in_progress" && !!r.claimedAt && Date.parse(r.claimedAt) < staleBefore.getTime();
+    if (r.status !== "pending" && !stale) return null;
+    r.status = "in_progress";
+    r.claimedAt = now.toISOString();
+    this.check(r);
+    return { ...r };
+  }
+  async listDue(now: Date, staleBefore: Date, limit: number) {
+    return [...this.rows.values()]
+      .filter(
+        (r) =>
+          (r.status === "pending" && !!r.nextAttemptAt && Date.parse(r.nextAttemptAt) <= now.getTime()) ||
+          (r.status === "in_progress" && !!r.claimedAt && Date.parse(r.claimedAt) < staleBefore.getTime()),
+      )
+      .slice(0, limit)
+      .map((r) => ({ ...r }));
+  }
+  async update(id: string, patch: Partial<PfRecord>) {
+    const r = this.rows.get(id)!;
+    Object.assign(r, patch);
+    this.check(r);
+  }
+  async samePhoneRows(phoneE164: string, since: Date, excludeId: string) {
+    return [...this.rows.values()]
+      .filter((r) => r.phoneE164 === phoneE164 && Date.parse(r.createdAt) >= since.getTime() && r.id !== excludeId)
+      .map((r) => ({ ...r }));
+  }
+  /** Mirrors the check constraints in supabase/047. */
+  private check(r: PfRecord) {
+    for (const [given, text, version, at] of [
+      [r.updatesConsent, r.updatesConsentText, r.updatesConsentVersion, r.updatesConsentedAt],
+      [r.offersConsent, r.offersConsentText, r.offersConsentVersion, r.offersConsentedAt],
+    ] as const) {
+      if (given) assert.ok(text && version && at, `row ${r.id}: consent given without wording/version/time`);
+      else assert.ok(!text && !at, `row ${r.id}: consent not given but wording/time stored`);
+    }
+    if (r.status !== "skipped" && r.status !== "expired") assert.ok(r.updatesConsent && r.phoneE164, `row ${r.id} would violate puppy_finder_sms_send_requires_consent`);
+  }
+  only() {
+    assert.equal(this.rows.size, 1);
+    return [...this.rows.values()][0];
+  }
+}
+
+type Call = { method: string; path: string; headers: Record<string, string>; body: unknown };
+type Reply = { status: number; body?: unknown; headers?: Record<string, string> } | "network" | "timeout";
+type Route = "lists" | "createList" | "contact" | "contactLists" | "subscribe" | "send";
+
+/** Scripted Roezan with contacts, list memberships, idempotent sends and create-by-name lists. */
+class MockRoezan {
+  calls: Call[] = [];
+  replies: Record<Route, Reply[]> = { lists: [], createList: [], contact: [], contactLists: [], subscribe: [], send: [] };
+  lists: { id: number; name: string }[] = [
+    { id: PYPL_LIST_ID, name: "Pick Your Puppy Live – December 26, 2026" },
+    { id: PF_LIST_ID, name: "Puppy Finder" },
+  ];
+  contacts = new Map<string, { id: number; opted_in: number; opted_out_at: string | null; deleted: number; invalid: number; lists: number[] }>();
+  /** Idempotency-Key -> number of messages actually sent for it. */
+  sent = new Map<string, number>();
+  private nextId = 500;
+
+  addContact(phone: string, over: Partial<{ opted_in: number; opted_out_at: string | null; deleted: number; invalid: number; lists: number[] }> = {}) {
+    const c = { id: this.nextId++, opted_in: 1, opted_out_at: null, deleted: 0, invalid: 0, lists: [], ...over };
+    this.contacts.set(phone, c);
+    return c;
+  }
+  private route(method: string, path: string): Route {
+    if (method === "GET" && path === "/api/integrations/lists") return "lists";
+    if (method === "POST" && path === "/api/integrations/lists") return "createList";
+    if (method === "GET" && path === "/api/integrations/contacts") return "contact";
+    if (method === "GET" && /^\/api\/integrations\/contacts\/\d+\/lists$/.test(path)) return "contactLists";
+    if (method === "POST" && path === "/api/integrations/lists/subscribe") return "subscribe";
+    if (method === "POST" && path === "/api/integrations/message/send") return "send";
+    throw new Error(`unexpected Roezan call ${method} ${path}`);
+  }
+  private defaultReply(route: Route, url: URL, body: Record<string, unknown>, headers: Record<string, string>): Reply {
+    if (route === "lists") return { status: 200, body: { lists: this.lists } };
+    if (route === "createList") {
+      const existing = this.lists.find((l) => l.name.toLowerCase() === String(body.name).toLowerCase());
+      if (existing) return { status: 200, body: { ...existing, created: false } };
+      const l = { id: this.nextId++, name: String(body.name) };
+      this.lists.push(l);
+      return { status: 201, body: { ...l, created: true } };
+    }
+    if (route === "contact") {
+      const c = this.contacts.get(url.searchParams.get("phone") || "");
+      if (!c) return { status: 404, body: { success: false, message: "Contact not found" } };
+      return { status: 200, body: { success: true, contact: { id: c.id, opted_in: c.opted_in, opted_out_at: c.opted_out_at, deleted: c.deleted, invalid: c.invalid } } };
+    }
+    if (route === "contactLists") {
+      const id = Number(url.pathname.split("/")[4]);
+      const c = [...this.contacts.values()].find((x) => x.id === id);
+      return { status: 200, body: { success: true, lists: (c?.lists || []).map((l) => ({ id: l })) } };
+    }
+    if (route === "subscribe") {
+      const c = this.contacts.get(String(body.phone)) ?? this.addContact(String(body.phone));
+      if (!c.lists.includes(Number(body.list))) c.lists.push(Number(body.list));
+      return { status: 200, body: { message: "Subscribe queued" } };
+    }
+    const key = headers["Idempotency-Key"];
+    if (!this.sent.has(key)) this.sent.set(key, 1); // a replay with the same key sends nothing new
+    return { status: 202, body: { success: true } };
+  }
+  fetch: FetchLike = async (url, init) => {
+    const u = new URL(url);
+    const headers = init.headers as Record<string, string>;
+    const body = init.body ? JSON.parse(String(init.body)) : null;
+    const method = String(init.method);
+    this.calls.push({ method, path: u.pathname, headers, body });
+    const route = this.route(method, u.pathname);
+    const reply = this.replies[route].shift() ?? this.defaultReply(route, u, body || {}, headers);
+    if (reply === "network") throw new TypeError("fetch failed");
+    if (reply === "timeout") throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
+      status: reply.status,
+      headers: { "content-type": "application/json", ...(reply.headers || {}) },
+    });
+  };
+  of(path: string) {
+    return this.calls.filter((c) => c.path === path);
+  }
+  sends() {
+    return this.of("/api/integrations/message/send");
+  }
+  subscribes() {
+    return this.of("/api/integrations/lists/subscribe");
+  }
+  textsDelivered() {
+    return [...this.sent.values()].reduce((a, b) => a + b, 0);
+  }
+}
+
+const CFG: PfConfig = { ...DEFAULT_PF_CONFIG, enabled: true };
+const input = (over: Partial<PfInput> = {}): PfInput => ({
+  inquiryId: `inq-${Math.random().toString(36).slice(2)}`,
+  contactId: "contact-1",
+  firstName: "Jordan",
+  lastName: "Smith",
+  email: "jordan@example.com",
+  phone: "(609) 440-6809",
+  updatesConsent: true,
+  offersConsent: false,
+  consentVersion: PUPPY_FINDER_SMS_CONSENT_VERSION,
+  sourceUrl: "https://thepuppyplugs.com/puppy-finder",
+  ip: "203.0.113.9",
+  userAgent: "test-agent",
+  ...over,
+});
+
+let store: MemoryStore;
+let roezan: MockRoezan;
+let client: RoezanClient;
+beforeEach(() => {
+  store = new MemoryStore();
+  roezan = new MockRoezan();
+  client = new RoezanClient(API_KEY, { fetch: roezan.fetch, baseUrl: "https://roezan.test" });
+});
+
+describe("consent wording (Roezan template, one use case per box)", () => {
+  const template = (useCase: string) =>
+    `Please send me ${useCase} text messages. By clicking the checkbox, you agree to receive ${useCase} text messages from The Puppy Plugs. Message & Data Rates May Apply. Message frequency varies. Text HELP for help. Text STOP to stop.`;
+
+  it("uses the exact template for each box, with its own use case", () => {
+    assert.equal(PUPPY_FINDER_UPDATES_TEXT, template("Puppy Finder request update"));
+    assert.equal(PUPPY_FINDER_OFFERS_TEXT, template("Offers & Puppy Updates marketing"));
+    assert.equal(PUPPY_FINDER_UPDATES_LABEL, "Puppy Finder Updates");
+    assert.equal(PUPPY_FINDER_OFFERS_LABEL, "Offers & Puppy Updates");
+  });
+
+  it("stores each wording with the Privacy Policy and Terms links", () => {
+    for (const t of [PUPPY_FINDER_UPDATES_RECORD_TEXT, PUPPY_FINDER_OFFERS_RECORD_TEXT]) {
+      assert.match(t, /Privacy Policy \(https:\/\/thepuppyplugs\.com\/privacy\) Terms & Conditions \(https:\/\/thepuppyplugs\.com\/terms\)$/);
+    }
+  });
+
+  it("the confirmation text carries the opt-in disclosures", () => {
+    const m = confirmationMessage("Jordan");
+    assert.match(m, /^The Puppy Plugs: Thanks, Jordan!/);
+    for (const part of [/Puppy Finder Updates/, /Msg frequency varies/, /Msg & data rates may apply/, /Reply HELP for help/, /STOP to opt out/]) assert.match(m, part);
+    assert.ok(m.length <= 306, `two SMS segments at most (${m.length})`);
+    assert.equal(confirmationMessage("  <b>Jo$hn</b>  ").startsWith("The Puppy Plugs: Thanks, bJohnb!"), true, "only letters kept in the name");
+    assert.match(confirmationMessage(""), /^The Puppy Plugs: Thanks! /);
+  });
+
+  it("the form shows both boxes unchecked, optional, each with both links, and the contact box no longer mentions texts", () => {
+    const src = readFileSync("app/(public)/puppy-finder/FinderForm.tsx", "utf8");
+    assert.match(src, /useState\(false\);\s*const \[smsOffers, setSmsOffers\] = useState\(false\)/);
+    assert.doesNotMatch(src, /setError\([^)]*text message box[^)]*\)\s*;\s*return;\s*}\s*if \(!smsUpdates/, "no box is required");
+    assert.match(src, /I agree to be contacted by phone or email about my Puppy Finder request\./);
+    assert.doesNotMatch(src, /phone, text, or email/);
+    assert.equal((src.match(/<SmsConsentBox/g) || []).length, 2);
+    assert.match(src, /PUPPY_FINDER_SMS_PRIVACY_URL[\s\S]*PUPPY_FINDER_SMS_TERMS_URL/);
+    assert.doesNotMatch(src, /<SmsConsentBox[^>]*required/);
+  });
+});
+
+describe("consent records", () => {
+  it("records each consent independently with its own wording, version, time and source", () => {
+    const r = buildRecord(input({ updatesConsent: true, offersConsent: true }), NOW);
+    assert.equal(r.updatesConsent, true);
+    assert.equal(r.updatesConsentText, PUPPY_FINDER_UPDATES_RECORD_TEXT);
+    assert.equal(r.updatesConsentVersion, PUPPY_FINDER_SMS_CONSENT_VERSION);
+    assert.equal(r.updatesConsentedAt, NOW.toISOString());
+    assert.equal(r.offersConsent, true);
+    assert.equal(r.offersConsentText, PUPPY_FINDER_OFFERS_RECORD_TEXT);
+    assert.equal(r.offersConsentedAt, NOW.toISOString());
+    assert.equal(r.consentSource, "puppy_finder_form");
+    assert.equal(r.sourceUrl, "https://thepuppyplugs.com/puppy-finder");
+    assert.equal(r.consentIp, "203.0.113.9");
+    assert.equal(r.consentUserAgent, "test-agent");
+    assert.equal(r.phoneE164, PHONE);
+    assert.equal(r.status, "pending");
+  });
+
+  it("marketing only: recorded, nothing sent to Roezan", async () => {
+    const res = await recordAndSync(store, client, CFG, input({ updatesConsent: false, offersConsent: true }), NOW);
+    assert.equal(res.outcome, "skipped");
+    const row = store.only();
+    assert.equal(row.offersConsent, true);
+    assert.equal(row.updatesConsent, false);
+    assert.equal(row.skipReason, "not_consented");
+    assert.equal(roezan.calls.length, 0);
+  });
+
+  it("no SMS consent at all: recorded as skipped, no Roezan calls", async () => {
+    const res = await recordAndSync(store, client, CFG, input({ updatesConsent: false }), NOW);
+    assert.equal(res.outcome, "skipped");
+    assert.equal(store.only().updatesConsentText, null);
+    assert.equal(roezan.calls.length, 0);
+  });
+
+  it("only literal true counts; a wrong wording version records no consent", async () => {
+    for (const v of ["true", 1, "on", null]) assert.equal(buildRecord(input({ updatesConsent: v }), NOW).updatesConsent, false);
+    const r = buildRecord(input({ consentVersion: "old_v0", offersConsent: true }), NOW);
+    assert.equal(r.updatesConsent, false);
+    assert.equal(r.offersConsent, false);
+    assert.equal(r.skipReason, "consent_version_mismatch");
+  });
+
+  it("consent without a usable number is kept but never sent", async () => {
+    await recordAndSync(store, client, CFG, input({ phone: "" }), NOW);
+    await recordAndSync(store, client, CFG, input({ phone: "123" }), NOW);
+    const reasons = [...store.rows.values()].map((r) => [r.updatesConsent, r.skipReason]);
+    assert.deepEqual(reasons, [[true, "no_phone"], [true, "invalid_phone"]]);
+    assert.equal(roezan.calls.length, 0);
+  });
+});
+
+describe("Roezan: list and confirmation", () => {
+  it("new customer: subscribed to Puppy Finder, then one confirmation with a stable Idempotency-Key", async () => {
+    const res = await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(res.outcome, "sent");
+    const row = store.only();
+    assert.equal(row.status, "sent");
+    assert.equal(row.listStatus, "subscribed");
+    assert.equal(row.roezanListId, PF_LIST_ID);
+    assert.equal(row.confirmationSentAt, NOW.toISOString());
+    assert.equal(roezan.subscribes().length, 1);
+    assert.deepEqual(roezan.subscribes()[0].body, { phone: PHONE, list: String(PF_LIST_ID), firstName: "Jordan", lastName: "Smith", email: "jordan@example.com" });
+    assert.equal(roezan.sends().length, 1);
+    assert.equal(roezan.sends()[0].headers["Idempotency-Key"], idempotencyKeyFor(row));
+    assert.equal((roezan.sends()[0].body as { message: string }).message, confirmationMessage("Jordan"));
+    assert.equal(roezan.textsDelivered(), 1);
+  });
+
+  it("returning customer already on the list: not subscribed again, still one confirmation for the new request", async () => {
+    roezan.addContact(PHONE, { lists: [PF_LIST_ID] });
+    const res = await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(res.outcome, "sent");
+    assert.equal(store.only().listStatus, "already_subscribed");
+    assert.equal(roezan.subscribes().length, 0);
+    assert.equal(roezan.sends().length, 1);
+  });
+
+  it("existing Roezan contact not yet on the list: subscribed, then confirmed", async () => {
+    roezan.addContact(PHONE, { lists: [PYPL_LIST_ID] });
+    await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(store.only().listStatus, "subscribed");
+    assert.equal(roezan.subscribes().length, 1);
+    assert.equal(roezan.subscribes()[0].body && (roezan.subscribes()[0].body as { list: string }).list, String(PF_LIST_ID));
+  });
+
+  for (const [name, over, reason] of [
+    ["opted out (opted_in 0)", { opted_in: 0 }, "roezan_opted_out"],
+    ["opted out (opted_out_at set)", { opted_out_at: "2026-11-01T00:00:00Z" }, "roezan_opted_out"],
+    ["deleted", { deleted: 1 }, "roezan_contact_deleted"],
+    ["invalid number", { invalid: 1 }, "roezan_invalid_number"],
+  ] as const) {
+    it(`respects an existing opt-out: ${name} is never subscribed or texted`, async () => {
+      roezan.addContact(PHONE, over);
+      const res = await recordAndSync(store, client, CFG, input(), NOW);
+      assert.equal(res.outcome, "skipped");
+      assert.equal(store.only().skipReason, reason);
+      assert.equal(roezan.subscribes().length, 0);
+      assert.equal(roezan.sends().length, 0);
+    });
+  }
+
+  it("never calls Roezan's opt-in endpoint, the Events API, or the Pick Your Puppy Live list", async () => {
+    roezan.addContact(PHONE, { opted_in: 0 });
+    await recordAndSync(store, client, CFG, input(), NOW);
+    await recordAndSync(store, client, CFG, input({ phone: "+16095550101" }), NOW);
+    for (const c of roezan.calls) {
+      assert.doesNotMatch(c.path, /optin|events/);
+      if (c.body && typeof c.body === "object" && "list" in c.body) assert.equal((c.body as { list: string }).list, String(PF_LIST_ID));
+    }
+    const src = readFileSync("lib/puppy-finder-sms/engine.ts", "utf8");
+    assert.doesNotMatch(src, /optin|roezan_list_show_at|pypl_sms_registrations/i);
+  });
+
+  it("a second request from the same number within 24 hours is recorded but not texted again", async () => {
+    await recordAndSync(store, client, CFG, input(), NOW);
+    store.clock = new Date(NOW.getTime() + 10 * MIN);
+    const res = await recordAndSync(store, client, CFG, input(), store.clock);
+    assert.equal(res.outcome, "skipped");
+    const rows = [...store.rows.values()];
+    assert.equal(rows[1].skipReason, "confirmation_sent_recently");
+    assert.equal(roezan.sends().length, 1);
+  });
+
+  it("after 24 hours a new request gets its own confirmation", async () => {
+    await recordAndSync(store, client, CFG, input(), NOW);
+    store.clock = new Date(NOW.getTime() + 25 * 60 * MIN);
+    const res = await recordAndSync(store, client, CFG, input(), store.clock);
+    assert.equal(res.outcome, "sent");
+    assert.equal(roezan.sends().length, 2);
+    assert.notEqual(roezan.sends()[0].headers["Idempotency-Key"], roezan.sends()[1].headers["Idempotency-Key"]);
+  });
+
+  it("waits while another request from the same number is mid-flight", async () => {
+    const first = await store.insert(buildRecord(input(), NOW));
+    await store.claim(first.id, NOW, new Date(NOW.getTime() - 10 * MIN));
+    const res = await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(res.outcome, "held");
+    assert.equal(roezan.sends().length, 0);
+    assert.match(store.rows.get([...store.rows.keys()][1])!.lastError || "", /another request/);
+  });
+});
+
+describe("failures never affect the submission, and retries never double-send", () => {
+  it("Roezan down during the request: nothing thrown, row waits for the scheduler", async () => {
+    roezan.replies.lists.push("network");
+    const res = await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(res.outcome, "not_ready");
+    assert.equal(store.only().status, "pending");
+  });
+
+  it("a consent record that can't be saved is logged, not thrown", async () => {
+    store.failInsert = true;
+    const logs: string[] = [];
+    const res = await recordAndSync(store, client, CFG, input(), NOW, (_l, m) => logs.push(m));
+    assert.equal(res.outcome, "error");
+    assert.match(logs[0], /not saved/);
+    assert.doesNotMatch(logs.join(" "), /test-key/);
+  });
+
+  it("send times out after Roezan accepted it: the retry reuses the key and Roezan replays, so one text", async () => {
+    roezan.replies.send.push("timeout");
+    const first = await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(first.outcome, "retry");
+    const row = store.only();
+    assert.equal(row.status, "pending");
+    assert.equal(row.listStatus, "subscribed");
+    // Simulate Roezan having queued the first attempt before the timeout.
+    roezan.sent.set(idempotencyKeyFor(row), 1);
+    const later = new Date(NOW.getTime() + 3 * MIN);
+    const sum = await runSyncCycle(store, client, CFG, { now: later });
+    assert.equal(sum.outcomes.sent, 1);
+    assert.equal(roezan.subscribes().length, 1, "not subscribed twice: the retry finds them on the list");
+    const keys = roezan.sends().map((c) => c.headers["Idempotency-Key"]);
+    assert.deepEqual(keys, [idempotencyKeyFor(row), idempotencyKeyFor(row)]);
+    assert.equal(roezan.textsDelivered(), 1);
+    assert.equal(store.only().listStatus, "subscribed");
+  });
+
+  it("409 (same key still in flight) and 5xx are retried with backoff", async () => {
+    roezan.replies.send.push({ status: 409, body: { code: "idempotency_in_progress" } });
+    await recordAndSync(store, client, CFG, input(), NOW);
+    const row = store.only();
+    assert.equal(row.status, "pending");
+    assert.equal(row.attempts, 1);
+    assert.ok(Date.parse(row.nextAttemptAt!) >= NOW.getTime() + 2 * MIN);
+  });
+
+  it("422 (refused body) fails permanently: the same key would only replay the refusal", async () => {
+    roezan.replies.send.push({ status: 422, body: { code: "from_not_sendable", message: "Pending A2P verification approval" } });
+    const res = await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(res.outcome, "failed");
+    assert.match(store.only().lastError || "", /422 from_not_sendable/);
+  });
+
+  it("401/403 stop the pass without using up the row's attempts", async () => {
+    roezan.replies.contact.push({ status: 401, body: { message: "Unauthorized" } });
+    const res = await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(res.outcome, "held");
+    assert.equal(store.only().attempts, 0);
+    assert.equal(roezan.sends().length, 0);
+  });
+
+  it("gives up after the maximum attempts", async () => {
+    for (let i = 0; i < 20; i++) roezan.replies.send.push({ status: 503 });
+    await recordAndSync(store, client, CFG, input(), NOW);
+    let t = NOW.getTime();
+    for (let i = 0; i < 10; i++) {
+      t += 61 * MIN;
+      await runSyncCycle(store, client, { ...CFG, expireAfterMs: 1e12 }, { now: new Date(t) });
+    }
+    assert.equal(store.only().status, "failed");
+    assert.equal(store.only().attempts, CFG.maxAttempts);
+  });
+
+  it("rows older than 23 hours expire instead of texting late", async () => {
+    await store.insert(buildRecord(input(), NOW));
+    const sum = await runSyncCycle(store, client, CFG, { now: new Date(NOW.getTime() + 23 * 60 * MIN) });
+    assert.equal(sum.outcomes.expired, 1);
+    assert.equal(roezan.sends().length, 0);
+  });
+});
+
+describe("switches, test allowlist and the list", () => {
+  it("disabled: consents recorded, nothing sent; rows go out once enabled", async () => {
+    const res = await recordAndSync(store, null, { ...CFG, enabled: false }, input(), NOW);
+    assert.equal(res.outcome, "not_ready");
+    assert.equal(roezan.calls.length, 0);
+    const sum = await runSyncCycle(store, client, CFG, { now: new Date(NOW.getTime() + MIN) });
+    assert.equal(sum.outcomes.sent, 1);
+  });
+
+  it("test allowlist: other numbers wait", async () => {
+    const cfg = { ...CFG, onlyTo: ["+16095550199"] };
+    const res = await recordAndSync(store, client, cfg, input(), NOW);
+    assert.equal(res.outcome, "held");
+    assert.equal(roezan.sends().length, 0);
+    assert.match(store.only().lastError || "", /PUPPY_FINDER_SMS_ONLY_TO/);
+  });
+
+  it("missing list: the request path never creates it; the scheduler creates it once, by name", async () => {
+    roezan.lists = roezan.lists.filter((l) => l.id !== PF_LIST_ID);
+    const res = await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(res.outcome, "not_ready");
+    assert.equal(roezan.of("/api/integrations/lists").filter((c) => c.method === "POST").length, 0);
+    const sum = await runSyncCycle(store, client, CFG, { now: new Date(NOW.getTime() + MIN) });
+    assert.equal(sum.listCreated, true);
+    assert.equal(sum.outcomes.sent, 1);
+    const created = roezan.of("/api/integrations/lists").filter((c) => c.method === "POST");
+    assert.deepEqual(created.map((c) => c.body), [{ name: "Puppy Finder" }]);
+    const again = await runSyncCycle(store, client, CFG, { now: new Date(NOW.getTime() + 2 * MIN) });
+    assert.equal(again.listCreated, undefined, "found by name the second time");
+  });
+
+  it("reuses an existing list whatever its capitalization; refuses two lists with the name", async () => {
+    roezan.lists = [{ id: 42, name: " puppy finder " }];
+    await recordAndSync(store, client, CFG, input(), NOW);
+    assert.equal(store.only().roezanListId, 42);
+    roezan.lists.push({ id: 43, name: "Puppy Finder" });
+    const sum = await runSyncCycle(store, client, CFG, { now: NOW });
+    assert.match(sum.skippedReason || "", /more than one Roezan list/);
+  });
+
+  it("dry run writes nothing and creates nothing", async () => {
+    roezan.lists = [];
+    await store.insert(buildRecord(input(), NOW));
+    const before = JSON.stringify([...store.rows.values()]);
+    const sum = await runSyncCycle(store, client, CFG, { now: NOW, dryRun: true });
+    assert.match(sum.skippedReason || "", /doesn't exist yet/);
+    assert.equal(JSON.stringify([...store.rows.values()]), before);
+    assert.ok(roezan.calls.every((c) => c.method === "GET"));
+  });
+
+  it("the API key is sent only as x-api-key and never appears in rows or logs", async () => {
+    const logs: string[] = [];
+    roezan.replies.subscribe.push({ status: 500, body: { message: "boom" } });
+    await recordAndSync(store, client, CFG, input(), NOW, (_l, m) => logs.push(m));
+    assert.ok(roezan.calls.every((c) => c.headers["x-api-key"] === API_KEY));
+    assert.doesNotMatch(JSON.stringify([...store.rows.values()]) + logs.join(" "), /test-key/);
+  });
+});
+
+describe("wiring", () => {
+  const route = readFileSync("app/api/inquire/route.ts", "utf8");
+
+  it("runs only for Puppy Finder requests, after the request is saved, as best-effort", () => {
+    const i = route.indexOf("recordPuppyFinderSms({");
+    const block = route.slice(route.lastIndexOf('if (inquiryType === "puppy_finder") {', i), i);
+    assert.match(block, /bestEffort\("puppy finder sms"/);
+    assert.ok(route.indexOf("const core = await saveInquiryCore") < i, "after the core write");
+    assert.equal((route.match(/recordPuppyFinderSms\(/g) || []).length, 1);
+  });
+
+  it("Pick Your Puppy Live text reminders are still only for pypl registrations", () => {
+    assert.match(route, /if \(inquiryType === "pypl" && eventSlug\)[\s\S]*recordPyplSmsRegistration/);
+  });
+});
