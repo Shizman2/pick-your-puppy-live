@@ -288,6 +288,12 @@ export default function FinderForm() {
           I agree to be contacted by phone or email about my Puppy Finder request.
         </label>
       </div>
+      <div className="form-field" style={{ marginBottom: 0 }}>
+        <span className="checkbox-row-main">Stay updated by text (optional)</span>
+        <span className="checkbox-row-sub">
+          Tick a box if you&rsquo;d like text messages. You can send your request without them.
+        </span>
+      </div>
       <SmsConsentBox
         name="sms_puppy_finder_updates"
         label={PUPPY_FINDER_UPDATES_LABEL}
