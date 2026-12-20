@@ -11,6 +11,7 @@ import {
   buildRecord,
   recordAndSync,
   runSyncCycle,
+  parseOnlyTo,
   toE164,
   type NewSmsRecord,
   type RegistrationInput,
@@ -706,6 +707,20 @@ describe("scheduler", () => {
     assert.equal(s.outcomes.held, 1);
     assert.deepEqual(roezan.subscribes().map((p) => (p.body as { phone: string }).phone), ["+16094406810"]);
     assert.ok(!roezan.contactCalls().some((c) => c.url.includes("6809")), "held number never looked up");
+  });
+
+  it("ROEZAN_SMS_ONLY_TO filled in but unreadable: everyone waits (fail-safe), and the reason is recorded", async () => {
+    await recordAndSync(store, null, OFF, input(), NOW);
+    const cfg = { ...CFG, onlyTo: parseOnlyTo("my phone") };
+    assert.deepEqual(cfg.onlyTo, []);
+    const s = await runSyncCycle(store, client, cfg, { now: later(MIN) });
+    assert.equal(s.outcomes.held, 1);
+    assert.equal(roezan.subscribes().length, 0);
+    assert.match([...store.rows.values()][0].lastError || "", /ROEZAN_SMS_ONLY_TO is set but has no readable number/);
+    const dry = await runSyncCycle(store, client, cfg, { now: later(2 * MIN), dryRun: true });
+    assert.equal(dry.plan!.length, 0);
+    assert.equal(parseOnlyTo(""), undefined);
+    assert.equal(parseOnlyTo(undefined), undefined);
   });
 
   it("dry run: reports, writes nothing, and only reads the list", async () => {

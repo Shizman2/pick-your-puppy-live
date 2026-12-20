@@ -1,5 +1,5 @@
 import "server-only";
-import { DEFAULT_SMS_CONFIG, recordAndSync, runSyncCycle, toE164, type RegistrationInput, type SmsConfig } from "./engine";
+import { DEFAULT_SMS_CONFIG, parseOnlyTo, recordAndSync, runSyncCycle, type RegistrationInput, type SmsConfig } from "./engine";
 import { RoezanClient } from "./roezan";
 import { SupabaseSmsStore } from "./supabaseStore";
 
@@ -10,19 +10,16 @@ import { SupabaseSmsStore } from "./supabaseStore";
  *   ROEZAN_SYNC_ENABLED    "true" to send registrations to Roezan. Anything else: consent is still
  *                          recorded, nothing is sent; rows wait and go out once it is switched on.
  *   ROEZAN_SMS_ONLY_TO     optional comma-separated numbers (any format) for a controlled live test;
- *                          everyone else waits until it is removed.
+ *                          everyone else waits until it is removed. Fail-safe: if it is filled in
+ *                          but no number in it can be read, everyone waits.
  *   ROEZAN_API_BASE_URL    optional, default https://app.roezan.com (local testing against a mock).
  */
 
 function config(): SmsConfig {
-  const onlyTo = (process.env.ROEZAN_SMS_ONLY_TO || "")
-    .split(",")
-    .map((s) => toE164(s))
-    .filter((s): s is string => !!s);
   return {
     ...DEFAULT_SMS_CONFIG,
     enabled: !!process.env.ROEZAN_API_KEY && process.env.ROEZAN_SYNC_ENABLED === "true",
-    onlyTo: onlyTo.length ? onlyTo : undefined,
+    onlyTo: parseOnlyTo(process.env.ROEZAN_SMS_ONLY_TO),
   };
 }
 

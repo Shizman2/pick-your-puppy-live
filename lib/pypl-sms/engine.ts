@@ -107,7 +107,11 @@ export interface SmsStore {
 export type SmsConfig = {
   /** ROEZAN_API_KEY present and ROEZAN_SYNC_ENABLED=true. */
   enabled: boolean;
-  /** Controlled testing: only these E.164 numbers are sent; others wait. */
+  /**
+   * Controlled testing: only these E.164 numbers are sent; others wait.
+   * undefined = no restriction. An empty list holds everyone (the setting is
+   * filled in but no number in it could be read).
+   */
   onlyTo?: string[];
   maxAttempts: number;
   /** Wait before re-checking a row held for a reason outside Roezan's answer (allowlist, config). */
@@ -141,6 +145,24 @@ export const DEFAULT_SMS_CONFIG: SmsConfig = {
 // Consent record
 
 /** US/Canada numbers as +1XXXXXXXXXX; international only when entered with +. Null if unusable. */
+/**
+ * Reads a test allowlist setting (e.g. ROEZAN_SMS_ONLY_TO): undefined when unset or blank;
+ * otherwise the readable numbers, possibly none. An empty list holds everyone (fail-safe:
+ * a filled-in setting never silently turns into "text everyone").
+ */
+export function parseOnlyTo(raw: string | undefined): string[] | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  return raw
+    .split(",")
+    .map((s) => toE164(s))
+    .filter((s): s is string => !!s);
+}
+
+/** No allowlist: everyone. An allowlist (even an empty, unreadable one): only its numbers. */
+export function allowedByOnlyTo(onlyTo: string[] | undefined, phoneE164: string | null): boolean {
+  return onlyTo === undefined || onlyTo.includes(phoneE164 || "");
+}
+
 export function toE164(raw: string | null | undefined): string | null {
   const t = (raw || "").trim();
   if (!t) return null;
@@ -327,9 +349,12 @@ async function processRow(rec: SmsRecord, ctx: Ctx): Promise<Outcome> {
     await store.update(rec.id, { status: "expired", lastError: exp, nextAttemptAt: null, claimedAt: null });
     return "expired";
   }
-  if (cfg.onlyTo?.length && !cfg.onlyTo.includes(rec.phoneE164 || "")) {
-    if (rec.lastError !== "waiting: number is not in ROEZAN_SMS_ONLY_TO") {
-      await store.update(rec.id, { lastError: "waiting: number is not in ROEZAN_SMS_ONLY_TO", nextAttemptAt: iso(new Date(now.getTime() + cfg.holdMs)) });
+  if (!allowedByOnlyTo(cfg.onlyTo, rec.phoneE164)) {
+    const msg = cfg.onlyTo?.length
+      ? "waiting: number is not in ROEZAN_SMS_ONLY_TO"
+      : "waiting: ROEZAN_SMS_ONLY_TO is set but has no readable number, so everyone waits";
+    if (rec.lastError !== msg) {
+      await store.update(rec.id, { lastError: msg, nextAttemptAt: iso(new Date(now.getTime() + cfg.holdMs)) });
     }
     return "held";
   }
@@ -503,7 +528,7 @@ export async function runSyncCycle(
 
   if (opts.dryRun) {
     summary.plan = due
-      .filter((rec) => !expiredReason(rec, r.show, opts.now, cfg) && (!cfg.onlyTo?.length || cfg.onlyTo.includes(rec.phoneE164 || "")))
+      .filter((rec) => !expiredReason(rec, r.show, opts.now, cfg) && allowedByOnlyTo(cfg.onlyTo, rec.phoneE164))
       .map((rec) => ({ id: rec.id, phone: maskPhone(rec.phoneE164), attempts: rec.attempts }));
     return summary;
   }
