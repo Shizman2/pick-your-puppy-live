@@ -66,7 +66,7 @@ export default async function InquirePage({
               ← Back to Home
             </a>
             <nav className="inquire-site-nav" aria-label="Site">
-              <a href="/how-it-works">About</a>
+              <a href="/about">About</a>
               <a href="/puppies">Puppies &amp; Services</a>
               <a href="/contact">Contact</a>
             </nav>

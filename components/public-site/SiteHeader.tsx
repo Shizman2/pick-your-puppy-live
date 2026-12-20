@@ -13,6 +13,7 @@ const NAV_LINKS = [
   { label: "How It Works", href: "/how-it-works" },
   { label: "FAQ", href: "/faq" },
   { label: "Partners", href: "/partners/apply" },
+  { label: "About", href: "/about" },
   { label: "Contact", href: "/contact" },
 ];
 

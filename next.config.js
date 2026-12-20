@@ -38,9 +38,9 @@ const nextConfig = {
   async redirects() {
     return [
       ...pyplRedirects,
-      // About Us and Happy Homes pages were removed from the site.
-      // Redirect old links/bookmarks to the homepage instead of 404ing.
-      { source: "/about", destination: "/", permanent: false },
+      // The Happy Homes page was removed from the site. Redirect old
+      // links/bookmarks to the homepage instead of 404ing. (/about is a page
+      // again: app/(public)/about.)
       { source: "/sold", destination: "/", permanent: false },
     ];
   },

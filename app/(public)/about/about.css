@@ -1,0 +1,23 @@
+/* About page: reuses the Contact page's sections (contact.css); only the list is new. */
+.about-list {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pp-muted);
+  line-height: 1.6;
+}
+.about-list li {
+  margin-bottom: 8px;
+}
+.about-list strong {
+  color: var(--pp-text);
+  font-weight: 900;
+}
+.about-list a {
+  color: var(--pp-blue);
+  font-weight: 800;
+}
+.about-last {
+  padding-bottom: 8px;
+}
