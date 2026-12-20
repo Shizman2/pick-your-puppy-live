@@ -30,7 +30,6 @@ export default function FinderForm() {
   const [altBreed, setAltBreed] = useState("");
   const [delivery, setDelivery] = useState("");
   const [notes, setNotes] = useState("");
-  const [readyToSearch, setReadyToSearch] = useState(false);
   const [consent, setConsent] = useState(false);
   // Optional A2P SMS consents: separate from each other and from `consent`,
   // never required, unchecked by default.
@@ -74,10 +73,6 @@ export default function FinderForm() {
       setError("Please enter your first name and at least a phone number or email.");
       return;
     }
-    if (!readyToSearch) {
-      setError("Please confirm you're ready to start your Puppy Finder search before submitting.");
-      return;
-    }
     if (!consent) {
       setError("Please check the box consenting to be contacted before submitting.");
       return;
@@ -109,7 +104,6 @@ export default function FinderForm() {
           considerAnotherBreed: altBreed,
           deliveryNeeded: delivery,
           notes: notes.trim(),
-          readyToStartSearch: readyToSearch,
           consentToContact: consent,
           smsInquiryConsent: smsUpdates,
           smsMarketingConsent: smsOffers,
@@ -279,22 +273,12 @@ export default function FinderForm() {
         />
       </div>
 
+      {/* Plain information (was a required "ready to start" checkbox). */}
       <div className="form-field" style={{ marginTop: 16 }}>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
-            checked={readyToSearch}
-            onChange={(e) => setReadyToSearch(e.target.checked)}
-            required
-          />
-          <span>
-            <span className="checkbox-row-main">Yes, I&rsquo;m ready to start my Puppy Finder search.</span>
-            <span className="checkbox-row-sub">
-              I understand The Puppy Plugs will personally search for 3&ndash;4 puppy options based on what
-              I&rsquo;m looking for.
-            </span>
-          </span>
-        </label>
+        <span className="checkbox-row-main">How Puppy Finder works</span>
+        <span className="checkbox-row-sub">
+          The Puppy Plugs will personally search for 3&ndash;4 puppy options based on what you&rsquo;re looking for.
+        </span>
       </div>
       <div className="form-field">
         <label className="checkbox-row">
