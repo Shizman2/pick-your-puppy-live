@@ -11,7 +11,7 @@
  *  - auth.users.
  * Many CRM tables/columns were created before the repo kept migrations, so
  * only the ones these tests need are built here: 001 and 003, plus the
- * live columns 035 expects, then 026, 035, 046 and 047 exactly as in the repo.
+ * live columns 035 expects, then 026, 035, 046, 047 and 048 exactly as in the repo.
  */
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
@@ -53,7 +53,7 @@ export async function freshDb() {
     alter table inquiries add column if not exists pickup_or_delivery text;
     alter table conversations add column if not exists needs_reply boolean not null default false;
   `);
-  for (const f of ["026_sms_consent.sql", "035_submit_website_inquiry_rpc.sql", "046_roezan_keyword_leads.sql", "047_puppy_finder_sms.sql"]) await db.exec(migration(f));
+  for (const f of ["026_sms_consent.sql", "035_submit_website_inquiry_rpc.sql", "046_roezan_keyword_leads.sql", "047_puppy_finder_sms.sql", "048_marketing_sms.sql"]) await db.exec(migration(f));
   return db;
 }
 

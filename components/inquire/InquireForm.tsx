@@ -8,6 +8,8 @@ import {
   PYPL_SMS_PRIVACY_URL,
   PYPL_SMS_TERMS_URL,
 } from "../../lib/pypl-sms/consent";
+import { PUPPY_FINDER_OFFERS_TEXT } from "../../lib/puppy-finder-sms/consent";
+import { PYPL_MARKETING_SMS_CONSENT_VERSION } from "../../lib/marketing-sms/consent";
 
 type InquiryType = "puppy_interest" | "puppy_finder" | "pypl" | "general";
 
@@ -56,6 +58,9 @@ export default function InquireForm({
   // Optional Pick Your Puppy Live text reminders (Roezan). Never pre-checked,
   // never required, separate from every other consent.
   const [smsEventConsent, setSmsEventConsent] = useState(false);
+  // Optional Offers & Puppy Updates (marketing) texts: its own box, same
+  // wording as Puppy Finder and puppy inquiries. Never pre-checked or required.
+  const [smsOffers, setSmsOffers] = useState(false);
   const [notes, setNotes] = useState("");
 
   // Puppy interest fields
@@ -95,8 +100,8 @@ export default function InquireForm({
       return;
     }
 
-    if (inquiryType === "pypl" && smsEventConsent && !phone.trim()) {
-      setError("Please enter your mobile number to get text reminders, or uncheck the text message box.");
+    if (inquiryType === "pypl" && (smsEventConsent || smsOffers) && !phone.trim()) {
+      setError("Please enter your mobile number to get text messages, or uncheck the text message boxes.");
       return;
     }
 
@@ -130,6 +135,8 @@ export default function InquireForm({
     } else if (inquiryType === "pypl") {
       payload.smsEventConsent = smsEventConsent;
       payload.smsConsentVersion = PYPL_SMS_CONSENT_VERSION;
+      payload.smsMarketingConsent = smsOffers;
+      payload.consentVersion = PYPL_MARKETING_SMS_CONSENT_VERSION;
     } else if (inquiryType === "general") {
       payload.subject = subject;
       payload.notes = message;
@@ -410,6 +417,28 @@ export default function InquireForm({
             />
             <span>
               {PYPL_SMS_CONSENT_TEXT}{" "}
+              <a href={PYPL_SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
+                Privacy Policy
+              </a>{" "}
+              <a href={PYPL_SMS_TERMS_URL} target="_blank" rel="noopener noreferrer">
+                Terms &amp; Conditions
+              </a>
+            </span>
+          </label>
+        </div>
+      )}
+
+      {inquiryType === "pypl" && (
+        <div className="inquire-field">
+          <label className="inquire-checkbox-row inquire-sms-consent">
+            <input
+              type="checkbox"
+              name="sms_offers_puppy_updates"
+              checked={smsOffers}
+              onChange={(e) => setSmsOffers(e.target.checked)}
+            />
+            <span>
+              {PUPPY_FINDER_OFFERS_TEXT}{" "}
               <a href={PYPL_SMS_PRIVACY_URL} target="_blank" rel="noopener noreferrer">
                 Privacy Policy
               </a>{" "}

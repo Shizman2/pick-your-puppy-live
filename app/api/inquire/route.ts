@@ -7,6 +7,7 @@ import { sendPyplConfirmation } from "../../../lib/pypl-email";
 import { recordPyplSmsRegistration } from "../../../lib/pypl-sms";
 import { recordPuppyFinderSms } from "../../../lib/puppy-finder-sms";
 import { recordPuppyInquirySms } from "../../../lib/puppy-inquiry-sms";
+import { recordPyplMarketingConsent } from "../../../lib/marketing-sms";
 import { attachClickAttributionToContact, AFFILIATE_CLICK_COOKIE } from "../../../lib/affiliateAttribution";
 import { linkFavoritesToContact } from "../../../lib/favorites";
 import { calculateScoreBump, clampScore } from "../../../lib/leadScore";
@@ -432,6 +433,29 @@ export async function POST(request: NextRequest) {
         phone,
         puppyName: typeof body.puppyName === "string" ? body.puppyName : null,
         updatesConsent: body.smsInquiryConsent,
+        offersConsent: body.smsMarketingConsent,
+        consentVersion: body.consentVersion,
+        sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : null,
+        ip: request.headers.get("x-nf-client-connection-ip") || (ip !== "unknown" ? ip.split(",")[0].trim() : "") || null,
+        userAgent: request.headers.get("user-agent"),
+      })
+    );
+  }
+
+  // 6e. Pick Your Puppy Live registration: the optional Offers & Puppy
+  //  Updates box is recorded (ticked or not) with the other forms' marketing
+  //  consents. Nothing is sent here: the marketing scheduler
+  //  (app/api/cron/marketing-sms) subscribes consenting numbers to "Puppy
+  //  Plugs Marketing". The event texts (6b) are separate and unchanged.
+  if (inquiryType === "pypl" && body.consentVersion !== undefined) {
+    await bestEffort("pypl marketing consent", () =>
+      recordPyplMarketingConsent({
+        inquiryId,
+        contactId: contact.id,
+        firstName,
+        lastName,
+        email,
+        phone,
         offersConsent: body.smsMarketingConsent,
         consentVersion: body.consentVersion,
         sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : null,

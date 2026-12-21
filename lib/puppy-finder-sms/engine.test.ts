@@ -38,6 +38,9 @@ import {
   inquiryConfirmationMessage,
 } from "../puppy-inquiry-sms/consent";
 import { PUPPY_FINDER_PROGRAM, parseOnlyTo } from "./engine";
+import { DEFAULT_MARKETING_CONFIG, runMarketingCycle, type MarketingConfig, type MarketingStore } from "../marketing-sms/engine";
+import { MARKETING_LIST_NAME, PYPL_MARKETING_SMS_CONSENT_VERSION, marketingConfirmationMessage } from "../marketing-sms/consent";
+import { PYPL_MARKETING_PROGRAM } from "../marketing-sms/program";
 
 const API_KEY = "test-key-should-never-leak";
 const NOW = new Date("2026-12-20T15:00:00.000Z");
@@ -46,8 +49,8 @@ const PF_LIST_ID = 9700;
 const PYPL_LIST_ID = 9488;
 const MIN = 60 * 1000;
 
-/** In-memory PfStore with the Supabase store's claim/listDue rules and the table's check constraints. */
-class MemoryStore implements PfStore {
+/** In-memory PfStore + MarketingStore with the Supabase store's claim/list rules and the table's check constraints. */
+class MemoryStore implements PfStore, MarketingStore {
   rows = new Map<string, PfRecord>();
   private n = 0;
   failInsert = false;
@@ -67,6 +70,13 @@ class MemoryStore implements PfStore {
       claimedAt: null,
       lastError: null,
       lastHttpStatus: null,
+      marketingListId: null,
+      marketingListStatus: null,
+      marketingConfirmationSentAt: null,
+      marketingAttempts: 0,
+      marketingClaimedAt: null,
+      marketingLastError: null,
+      marketingLastHttpStatus: null,
       createdAt: this.clock.toISOString(),
     };
     this.check(row);
@@ -104,7 +114,32 @@ class MemoryStore implements PfStore {
       .filter((r) => r.consentSource === consentSource && r.phoneE164 === phoneE164 && Date.parse(r.createdAt) >= since.getTime() && r.id !== excludeId)
       .map((r) => ({ ...r }));
   }
-  /** Mirrors the check constraints in supabase/047. */
+  async claimMarketing(id: string, now: Date, staleBefore: Date) {
+    const r = this.rows.get(id);
+    if (!r) return null;
+    const stale = r.marketingStatus === "in_progress" && !!r.marketingClaimedAt && Date.parse(r.marketingClaimedAt) < staleBefore.getTime();
+    if (r.marketingStatus !== "pending" && !stale) return null;
+    r.marketingStatus = "in_progress";
+    r.marketingClaimedAt = now.toISOString();
+    this.check(r);
+    return { ...r };
+  }
+  async listMarketingDue(now: Date, staleBefore: Date, limit: number) {
+    return [...this.rows.values()]
+      .filter(
+        (r) =>
+          (r.marketingStatus === "pending" && !!r.marketingNextAttemptAt && Date.parse(r.marketingNextAttemptAt) <= now.getTime()) ||
+          (r.marketingStatus === "in_progress" && !!r.marketingClaimedAt && Date.parse(r.marketingClaimedAt) < staleBefore.getTime()),
+      )
+      .slice(0, limit)
+      .map((r) => ({ ...r }));
+  }
+  async marketingRowsForPhone(phoneE164: string, since: Date, excludeId: string) {
+    return [...this.rows.values()]
+      .filter((r) => r.marketingStatus !== null && r.phoneE164 === phoneE164 && Date.parse(r.createdAt) >= since.getTime() && r.id !== excludeId)
+      .map((r) => ({ ...r }));
+  }
+  /** Mirrors the check constraints in supabase/047 and 048. */
   private check(r: PfRecord) {
     for (const [given, text, version, at] of [
       [r.updatesConsent, r.updatesConsentText, r.updatesConsentVersion, r.updatesConsentedAt],
@@ -114,6 +149,8 @@ class MemoryStore implements PfStore {
       else assert.ok(!text && !at, `row ${r.id}: consent not given but wording/time stored`);
     }
     if (r.status !== "skipped" && r.status !== "expired") assert.ok(r.updatesConsent && r.phoneE164, `row ${r.id} would violate puppy_finder_sms_send_requires_consent`);
+    if (r.marketingStatus !== null && r.marketingStatus !== "skipped" && r.marketingStatus !== "expired")
+      assert.ok(r.offersConsent && r.phoneE164, `row ${r.id} would violate puppy_finder_sms_marketing_requires_consent`);
   }
   only() {
     assert.equal(this.rows.size, 1);
@@ -737,5 +774,249 @@ describe("puppy inquiry wiring", () => {
     assert.match(buttons, /Call About \{label\}/);
     const component = buttons.slice(buttons.indexOf("export default function PuppyContactButtons"));
     assert.doesNotMatch(component, /sms:|buildSmsHref|Text About/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Offers & Puppy Updates -> the shared "Puppy Plugs Marketing" list (lib/marketing-sms).
+
+const MK_LIST_ID = 9900;
+const MK_CFG: MarketingConfig = { ...DEFAULT_MARKETING_CONFIG, enabled: true };
+const at = (m: number) => new Date(NOW.getTime() + m * MIN);
+const mkCycle = (m: number, cfg: MarketingConfig = MK_CFG, dryRun = false) => runMarketingCycle(store, client, cfg, { now: at(m), dryRun });
+const pyplInput = (over: Partial<PfInput> = {}): PfInput =>
+  input({ updatesConsent: false, offersConsent: true, consentVersion: PYPL_MARKETING_SMS_CONSENT_VERSION, sourceUrl: "https://thepuppyplugs.com/inquire?type=pypl", ...over });
+const mkSends = () => roezan.sends().filter((c) => String(c.headers["Idempotency-Key"]).startsWith("mk-confirm-"));
+const mkSubscribes = () => roezan.subscribes().filter((c) => (c.body as { list: string }).list === String(MK_LIST_ID));
+
+describe("marketing: consent records", () => {
+  it("only Offers & Puppy Updates consent with a usable number is queued; others get no marketing state", () => {
+    const both = buildRecord(input({ offersConsent: true }), NOW);
+    assert.equal(both.marketingStatus, "pending");
+    assert.equal(both.marketingConfirmationText, marketingConfirmationMessage("Jordan"));
+    assert.equal(both.status, "pending", "transactional state is separate and unchanged");
+    assert.equal(buildRecord(input(), NOW).marketingStatus, null);
+    assert.equal(buildRecord(input({ offersConsent: "true" }), NOW).marketingStatus, null, "only literal true counts");
+    assert.equal(buildRecord(input({ offersConsent: true, consentVersion: "old" }), NOW).marketingStatus, null);
+    const noPhone = buildRecord(input({ offersConsent: true, phone: "" }), NOW);
+    assert.deepEqual([noPhone.marketingStatus, noPhone.marketingSkipReason], ["skipped", "no_phone"]);
+  });
+
+  it("PYPL registration: marketing-only row, never transactional, offers recorded with its own version", () => {
+    const r = buildRecord(pyplInput({ updatesConsent: true }), NOW, PYPL_MARKETING_PROGRAM);
+    assert.deepEqual([r.status, r.skipReason, r.updatesConsent], ["skipped", "marketing_only_form", false]);
+    assert.equal(r.consentSource, "pypl_registration_form");
+    assert.equal(r.offersConsent, true);
+    assert.equal(r.offersConsentVersion, PYPL_MARKETING_SMS_CONSENT_VERSION);
+    assert.equal(r.offersConsentText, PUPPY_FINDER_OFFERS_RECORD_TEXT);
+    assert.equal(r.marketingStatus, "pending");
+    assert.equal(buildRecord(pyplInput({ offersConsent: false }), NOW, PYPL_MARKETING_PROGRAM).marketingStatus, null);
+  });
+
+  it("confirmation: brand, program, frequency, rates, HELP, STOP; one segment-friendly length", () => {
+    const m = marketingConfirmationMessage("Jordan");
+    assert.equal(m, "The Puppy Plugs: Thanks, Jordan! You're subscribed to Offers & Puppy Updates marketing texts. Msg frequency varies. Msg & data rates may apply. Reply HELP for help, STOP to opt out.");
+    assert.ok(m.length <= 306);
+    assert.match(marketingConfirmationMessage(""), /^The Puppy Plugs: Thanks! /);
+    assert.equal(MARKETING_LIST_NAME, "Puppy Plugs Marketing");
+  });
+});
+
+describe("marketing: scheduler", () => {
+  beforeEach(() => {
+    roezan.lists.push({ id: MK_LIST_ID, name: "Puppy Plugs Marketing" });
+  });
+
+  it("the form request itself sends nothing for marketing; the scheduler subscribes and confirms once", async () => {
+    await recordAndSync(store, client, CFG, input({ offersConsent: true }), NOW);
+    assert.equal(mkSubscribes().length, 0);
+    assert.equal(mkSends().length, 0);
+    const s = await mkCycle(1);
+    assert.equal(s.outcomes.sent, 1);
+    const row = store.only();
+    assert.deepEqual([row.marketingStatus, row.marketingListId, row.marketingListStatus, row.marketingAttempts], ["sent", MK_LIST_ID, "subscribed", 1]);
+    assert.equal(row.status, "sent", "transactional confirmation untouched");
+    assert.equal(mkSubscribes().length, 1);
+    assert.equal(mkSends().length, 1);
+    assert.equal(mkSends()[0].headers["Idempotency-Key"], `mk-confirm-${row.id}`);
+    assert.equal((mkSends()[0].body as { message: string }).message, marketingConfirmationMessage("Jordan"));
+    assert.equal(roezan.textsDelivered(), 2, "both boxes: the request confirmation and one marketing confirmation");
+    assert.equal((await mkCycle(2)).considered, 0, "never again");
+  });
+
+  it("marketing only (Offers box, no Updates box): one marketing text, no transactional text", async () => {
+    await recordAndSync(store, client, CFG, input({ updatesConsent: false, offersConsent: true }), NOW);
+    await mkCycle(1);
+    assert.equal(roezan.textsDelivered(), 1);
+    assert.equal(mkSends().length, 1);
+    assert.deepEqual(roezan.subscribes().map((c) => (c.body as { list: string }).list), [String(MK_LIST_ID)]);
+  });
+
+  it("each form's rows go to the same marketing list", async () => {
+    await recordAndSync(store, null, CFG, input({ updatesConsent: false, offersConsent: true }), NOW);
+    await recordAndSync(store, null, { ...CFG, program: PUPPY_INQUIRY_PROGRAM }, piInput({ updatesConsent: false, offersConsent: true, phone: "+16095550102" }), NOW);
+    await store.insert(buildRecord(pyplInput({ phone: "+16095550103" }), NOW, PYPL_MARKETING_PROGRAM));
+    const s = await mkCycle(1);
+    assert.equal(s.outcomes.sent, 3);
+    assert.deepEqual(new Set(roezan.subscribes().map((c) => (c.body as { list: string }).list)), new Set([String(MK_LIST_ID)]));
+  });
+
+  it("respects opt-outs, deleted and invalid contacts: no subscribe, no text", async () => {
+    for (const [phone, over, reason] of [
+      ["+16095550111", { opted_in: 0 }, "roezan_opted_out"],
+      ["+16095550112", { opted_out_at: "2026-12-01T00:00:00Z" }, "roezan_opted_out"],
+      ["+16095550113", { deleted: 1 }, "roezan_contact_deleted"],
+      ["+16095550114", { invalid: 1 }, "roezan_invalid_number"],
+    ] as const) {
+      roezan.addContact(phone, over);
+      await store.insert(buildRecord(pyplInput({ phone }), NOW, PYPL_MARKETING_PROGRAM));
+      void reason;
+    }
+    const s = await mkCycle(1);
+    assert.equal(s.outcomes.skipped, 4);
+    assert.deepEqual([...store.rows.values()].map((r) => r.marketingSkipReason), ["roezan_opted_out", "roezan_opted_out", "roezan_contact_deleted", "roezan_invalid_number"]);
+    assert.equal(roezan.subscribes().length + roezan.sends().length, 0);
+    assert.equal(roezan.of("/api/integrations/contacts/optin").length, 0, "never opts anyone back in");
+  });
+
+  it("already on the marketing list from an earlier form: not subscribed again, no second confirmation", async () => {
+    roezan.addContact(PHONE, { lists: [MK_LIST_ID] });
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    const s = await mkCycle(1);
+    assert.equal(s.outcomes.skipped, 1);
+    const row = store.only();
+    assert.deepEqual([row.marketingSkipReason, row.marketingListStatus], ["already_on_marketing_list", "already_subscribed"]);
+    assert.equal(roezan.subscribes().length + roezan.sends().length, 0);
+  });
+
+  it("same number from another form within 24h: one subscription, one confirmation (even before Roezan shows the list)", async () => {
+    await recordAndSync(store, client, CFG, input({ updatesConsent: false, offersConsent: true }), NOW);
+    await mkCycle(1);
+    roezan.contacts.get(PHONE)!.lists = []; // Roezan's subscribe is queued: membership may lag
+    store.clock = at(2);
+    await store.insert(buildRecord(pyplInput(), at(2), PYPL_MARKETING_PROGRAM));
+    const s = await mkCycle(3);
+    assert.equal(s.outcomes.skipped, 1);
+    assert.equal([...store.rows.values()][1].marketingSkipReason, "marketing_confirmed_recently");
+    assert.equal(mkSubscribes().length, 1);
+    assert.equal(mkSends().length, 1);
+  });
+
+  it("a double submit is claimed once: two due rows, one text", async () => {
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    await mkCycle(1);
+    assert.equal(mkSends().length, 1);
+    assert.deepEqual([...store.rows.values()].map((r) => r.marketingStatus), ["sent", "skipped"]);
+  });
+
+  it("retries with backoff after a Roezan failure, without subscribing or texting twice", async () => {
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    roezan.replies.send.push({ status: 503 });
+    assert.equal((await mkCycle(1)).outcomes.retry, 1);
+    const mid = store.only();
+    assert.deepEqual([mid.marketingStatus, mid.marketingListStatus, mid.marketingAttempts], ["pending", "subscribed", 1]);
+    assert.equal((await mkCycle(2)).considered, 0, "waits for its backoff");
+    assert.equal((await mkCycle(10)).outcomes.sent, 1);
+    assert.equal(mkSubscribes().length, 1);
+    assert.equal(new Set(mkSends().map((c) => c.headers["Idempotency-Key"])).size, 1);
+    assert.equal(roezan.textsDelivered(), 1);
+  });
+
+  it("a 401 stops the run without using up attempts", async () => {
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    roezan.replies.contact.push({ status: 401, body: { message: "bad key" } });
+    const s = await mkCycle(1);
+    assert.match(s.stoppedEarly || "", /Roezan refused/);
+    assert.deepEqual([store.only().marketingStatus, store.only().marketingAttempts], ["pending", 0]);
+  });
+
+  it("restricted test mode: only listed numbers; an unreadable setting holds everyone", async () => {
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    await store.insert(buildRecord(pyplInput({ phone: "+16095550199" }), NOW, PYPL_MARKETING_PROGRAM));
+    const s = await mkCycle(1, { ...MK_CFG, onlyTo: ["+16095550199"] });
+    assert.deepEqual([s.outcomes.sent, s.outcomes.held], [1, 1]);
+    assert.match(store.rows.get([...store.rows.keys()][0])!.marketingLastError || "", /not in MARKETING_SMS_ONLY_TO/);
+    assert.equal(roezan.contacts.has(PHONE), false, "held number never looked up");
+    store.clock = at(5);
+    await store.insert(buildRecord(pyplInput({ phone: "+16095550188" }), at(5), PYPL_MARKETING_PROGRAM));
+    const u = await mkCycle(20, { ...MK_CFG, onlyTo: parseOnlyTo("my phone") });
+    assert.equal(u.outcomes.sent, 0);
+    assert.match([...store.rows.values()][2].marketingLastError || "", /MARKETING_SMS_ONLY_TO is set but has no readable number/);
+  });
+
+  it("switched off: no Roezan calls; consent stays recorded and waiting", async () => {
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    const s = await runMarketingCycle(store, null, { ...MK_CFG, enabled: false }, { now: at(1) });
+    assert.match(s.skippedReason || "", /MARKETING_SMS_ENABLED/);
+    assert.equal(roezan.calls.length, 0);
+    assert.equal(store.only().marketingStatus, "pending");
+  });
+
+  it("no backfill: rows recorded before 048 (no marketing state) are never sent", async () => {
+    const old = await store.insert(buildRecord(input({ updatesConsent: false, offersConsent: true }), NOW));
+    await store.update(old.id, { marketingStatus: null, marketingConfirmationText: null, marketingNextAttemptAt: null });
+    const s = await mkCycle(1);
+    assert.equal(s.considered, 0);
+    assert.equal(roezan.subscribes().length + roezan.sends().length, 0);
+  });
+
+  it("expires after 23 hours without sending", async () => {
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    assert.equal((await mkCycle(23 * 60)).outcomes.expired, 1);
+    assert.equal(roezan.sends().length, 0);
+  });
+
+  it("creates the list by name when missing; dry run writes and creates nothing", async () => {
+    roezan.lists = roezan.lists.filter((l) => l.id !== MK_LIST_ID);
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    const before = JSON.stringify([...store.rows.values()]);
+    const dry = await mkCycle(1, MK_CFG, true);
+    assert.match(dry.skippedReason || "", /doesn't exist yet \(a real run creates it\)/);
+    assert.equal(JSON.stringify([...store.rows.values()]), before);
+    assert.equal(roezan.of("/api/integrations/lists").filter((c) => c.method === "POST").length, 0);
+    const real = await mkCycle(2);
+    assert.equal(real.listCreated, true);
+    assert.deepEqual(roezan.of("/api/integrations/lists").filter((c) => c.method === "POST").map((c) => c.body), [{ name: "Puppy Plugs Marketing" }]);
+    assert.equal(real.outcomes.sent, 1);
+  });
+
+  it("transactional schedulers never touch PYPL marketing rows; the marketing run never touches transactional state", async () => {
+    await store.insert(buildRecord(pyplInput(), NOW, PYPL_MARKETING_PROGRAM));
+    assert.equal((await runSyncCycle(store, client, CFG, { now: at(1) })).considered, 0);
+    assert.equal((await runSyncCycle(store, client, { ...CFG, program: PUPPY_INQUIRY_PROGRAM }, { now: at(1) })).considered, 0);
+    await mkCycle(2);
+    const row = store.only();
+    assert.deepEqual([row.status, row.attempts, row.listStatus, row.confirmationSentAt], ["skipped", 0, null, null]);
+  });
+});
+
+describe("marketing wiring", () => {
+  const route = readFileSync("app/api/inquire/route.ts", "utf8");
+  const form = readFileSync("components/inquire/InquireForm.tsx", "utf8");
+
+  it("PYPL registration records its marketing consent best-effort; event texts unchanged", () => {
+    assert.match(route, /if \(inquiryType === "pypl" && body\.consentVersion !== undefined\) \{\s*await bestEffort\("pypl marketing consent", \(\) =>\s*recordPyplMarketingConsent\(/);
+    assert.match(route, /offersConsent: body\.smsMarketingConsent,\s*consentVersion: body\.consentVersion,/);
+    assert.match(route, /recordPyplSmsRegistration\(\{[\s\S]*?smsConsent: body\.smsEventConsent,/);
+  });
+
+  it("PYPL form: separate optional, unticked Offers & Puppy Updates box with the shared wording and both links", () => {
+    assert.match(form, /const \[smsOffers, setSmsOffers\] = useState\(false\);/);
+    const box = form.slice(form.indexOf('name="sms_offers_puppy_updates"') - 200, form.indexOf('name="sms_offers_puppy_updates"') + 700);
+    assert.doesNotMatch(box, /required/);
+    assert.match(box, /\{PUPPY_FINDER_OFFERS_TEXT\}[\s\S]*PYPL_SMS_PRIVACY_URL[\s\S]*PYPL_SMS_TERMS_URL/);
+    assert.match(form, /payload\.smsMarketingConsent = smsOffers;\s*payload\.consentVersion = PYPL_MARKETING_SMS_CONSENT_VERSION;/);
+    assert.match(form, /name="sms_event_consent"/, "event box still there");
+    assert.ok(form.indexOf('name="sms_event_consent"') < form.indexOf('name="sms_offers_puppy_updates"'));
+  });
+
+  it("scheduler route is secret-protected and the Netlify function runs every 5 minutes", () => {
+    const cron = readFileSync("app/api/cron/marketing-sms/route.ts", "utf8");
+    assert.match(cron, /runMarketingSmsCycle/);
+    assert.match(cron, /if \(!authorized\(req\)\)/);
+    const fn = readFileSync("netlify/functions/marketing-sms-cron.mjs", "utf8");
+    assert.match(fn, /\/api\/cron\/marketing-sms/);
+    assert.match(fn, /schedule: "\*\/5 \* \* \* \*"/);
   });
 });

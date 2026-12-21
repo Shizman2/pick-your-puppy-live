@@ -8,7 +8,9 @@
  * and the state of the Roezan work. Only a request with Puppy Finder Updates
  * consent and a usable mobile number is ever sent to Roezan; every other row
  * is "skipped" and never leaves this site. Offers & Puppy Updates (marketing)
- * consent is recorded only: nothing is sent to Roezan for it.
+ * consent has its own state on the same row (marketing_* columns, 048), worked
+ * by lib/marketing-sms into the shared "Puppy Plugs Marketing" list; this
+ * engine only sets it up when the row is created.
  *
  * For an eligible row this site, in order:
  *  1. GET /contacts?phone: a contact who opted out, was deleted or has an
@@ -43,6 +45,7 @@ import {
   PUPPY_FINDER_UPDATES_RECORD_TEXT,
   confirmationMessage,
 } from "./consent";
+import { marketingConfirmationMessage } from "../marketing-sms/consent";
 import { allowedByOnlyTo, maskPhone, parseOnlyTo, toE164 } from "../pypl-sms/engine";
 
 export { parseOnlyTo };
@@ -68,6 +71,8 @@ export type SmsProgram = {
    * Omitted: one confirmation per number per 24 hours.
    */
   duplicateKey?: (rec: Pick<PfRecord, "sourceUrl">) => string | null;
+  /** A form with only the marketing box (PYPL registration): its transactional status is always "skipped". */
+  marketingOnly?: boolean;
 };
 
 export const PUPPY_FINDER_PROGRAM: SmsProgram = {
@@ -116,12 +121,44 @@ export type PfRecord = {
   claimedAt: string | null;
   lastError: string | null;
   lastHttpStatus: number | null;
+  /**
+   * Offers & Puppy Updates -> "Puppy Plugs Marketing" (048), apart from the
+   * transactional state above. null status: no marketing consent, or a row
+   * from before 048 (never backfilled).
+   */
+  marketingStatus: PfStatus | null;
+  marketingSkipReason: string | null;
+  marketingListId: number | null;
+  marketingListStatus: "subscribed" | "already_subscribed" | null;
+  marketingConfirmationText: string | null;
+  marketingConfirmationSentAt: string | null;
+  marketingAttempts: number;
+  marketingNextAttemptAt: string | null;
+  marketingClaimedAt: string | null;
+  marketingLastError: string | null;
+  marketingLastHttpStatus: number | null;
   createdAt: string;
 };
 
 export type NewPfRecord = Omit<
   PfRecord,
-  "id" | "roezanListId" | "roezanContactId" | "listStatus" | "confirmationSentAt" | "attempts" | "claimedAt" | "lastError" | "lastHttpStatus" | "createdAt"
+  | "id"
+  | "roezanListId"
+  | "roezanContactId"
+  | "listStatus"
+  | "confirmationSentAt"
+  | "attempts"
+  | "claimedAt"
+  | "lastError"
+  | "lastHttpStatus"
+  | "marketingListId"
+  | "marketingListStatus"
+  | "marketingConfirmationSentAt"
+  | "marketingAttempts"
+  | "marketingClaimedAt"
+  | "marketingLastError"
+  | "marketingLastHttpStatus"
+  | "createdAt"
 >;
 
 export interface PfStore {
@@ -204,7 +241,7 @@ export function idempotencyKeyFor(rec: Pick<PfRecord, "id">): string {
 /** Builds the consent record for a Puppy Finder request. Pure. */
 export function buildRecord(input: PfInput, now: Date, program: SmsProgram = PUPPY_FINDER_PROGRAM): NewPfRecord {
   const versionOk = input.consentVersion === program.consentVersion;
-  const updates = input.updatesConsent === true && versionOk;
+  const updates = input.updatesConsent === true && versionOk && !program.marketingOnly;
   const offers = input.offersConsent === true && versionOk;
   const phoneE164 = toE164(input.phone);
   const text = (v: string | null | undefined, max: number) => {
@@ -217,12 +254,22 @@ export function buildRecord(input: PfInput, now: Date, program: SmsProgram = PUP
 
   let status: PfStatus = "pending";
   let skipReason: string | null = null;
-  if (input.updatesConsent !== true) [status, skipReason] = ["skipped", "not_consented"];
+  if (program.marketingOnly) [status, skipReason] = ["skipped", "marketing_only_form"];
+  else if (input.updatesConsent !== true) [status, skipReason] = ["skipped", "not_consented"];
   else if (!versionOk) [status, skipReason] = ["skipped", "consent_version_mismatch"];
   else if (!(input.phone || "").trim()) [status, skipReason] = ["skipped", "no_phone"];
   else if (!phoneE164) [status, skipReason] = ["skipped", "invalid_phone"];
 
   const firstName = text(input.firstName, 100);
+
+  // Marketing: only with Offers & Puppy Updates consent; worked by lib/marketing-sms.
+  let marketingStatus: PfStatus | null = null;
+  let marketingSkipReason: string | null = null;
+  if (offers) {
+    if (!(input.phone || "").trim()) [marketingStatus, marketingSkipReason] = ["skipped", "no_phone"];
+    else if (!phoneE164) [marketingStatus, marketingSkipReason] = ["skipped", "invalid_phone"];
+    else marketingStatus = "pending";
+  }
   return {
     inquiryId: input.inquiryId,
     contactId: input.contactId ?? null,
@@ -246,6 +293,10 @@ export function buildRecord(input: PfInput, now: Date, program: SmsProgram = PUP
     skipReason,
     confirmationText: status === "pending" ? program.confirmation({ firstName, puppyName: input.puppyName }) : null,
     nextAttemptAt: status === "pending" ? at : null,
+    marketingStatus,
+    marketingSkipReason,
+    marketingConfirmationText: marketingStatus === "pending" ? marketingConfirmationMessage(firstName) : null,
+    marketingNextAttemptAt: marketingStatus === "pending" ? at : null,
   };
 }
 
@@ -291,16 +342,40 @@ type Ctx = { store: PfStore; client: RoezanClient; cfg: PfConfig; now: Date; log
 
 const iso = (d: Date) => d.toISOString();
 
-function backoffMs(attempts: number, cfg: PfConfig, retryAfterSec: number | null): number {
+export function backoffMs(attempts: number, cfg: Pick<PfConfig, "baseBackoffMs" | "maxBackoffMs">, retryAfterSec: number | null): number {
   const exp = Math.min(cfg.maxBackoffMs, cfg.baseBackoffMs * 2 ** Math.max(0, attempts - 1));
   return Math.max(exp, (retryAfterSec ?? 0) * 1000);
 }
 
-function describe(e: RoezanErr, step: string): string {
+export function describe(e: RoezanErr, step: string): string {
   return `${step}: ${e.status ?? "no response"}${e.code ? ` ${e.code}` : ""}: ${e.message}`.slice(0, 300);
 }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Finds a Roezan list by name (case-insensitive), creating it only when
+ * allowCreate (schedulers) and not a dry run. Roezan returns the existing list
+ * when the name is taken, so a retry never makes a second one.
+ */
+export async function findOrCreateList(
+  client: RoezanClient,
+  listName: string,
+  allowCreate: boolean,
+  dryRun = false,
+): Promise<{ ready: false; reason: string } | { ready: true; listId: number; created: boolean }> {
+  const res = await client.getLists();
+  if (!res.ok) return { ready: false, reason: `Roezan lists could not be read (${describe(res, "GET lists")})` };
+  const matches = (res.data.lists || []).filter((l) => sameName(String(l.name || ""), listName));
+  if (matches.length > 1) return { ready: false, reason: `more than one Roezan list is named "${listName}"; rename or delete the extra one` };
+  if (matches.length === 1) return { ready: true, listId: Number(matches[0].id), created: false };
+  if (!allowCreate || dryRun) return { ready: false, reason: `Roezan list "${listName}" doesn't exist yet${dryRun ? " (a real run creates it)" : "; the scheduler creates it on its next run"}` };
+  const made = await client.createList(listName);
+  if (!made.ok || typeof made.data.id !== "number") {
+    return { ready: false, reason: made.ok ? "Roezan list creation returned no id" : `Roezan list "${listName}" could not be created (${describe(made, "POST lists")})` };
+  }
+  return { ready: true, listId: made.data.id, created: made.data.created === true };
+}
 
 /**
  * Finds the "Puppy Finder" list. Only the scheduler may create it (allowCreate),
@@ -314,17 +389,7 @@ async function readiness(
   dryRun = false,
 ): Promise<{ ready: false; reason: string } | { ready: true; listId: number; created: boolean }> {
   if (!cfg.enabled || !client) return { ready: false, reason: "Puppy Finder texts are off (ROEZAN_API_KEY and PUPPY_FINDER_SMS_ENABLED=true are both needed)" };
-  const res = await client.getLists();
-  if (!res.ok) return { ready: false, reason: `Roezan lists could not be read (${describe(res, "GET lists")})` };
-  const matches = (res.data.lists || []).filter((l) => sameName(String(l.name || ""), cfg.program.listName));
-  if (matches.length > 1) return { ready: false, reason: `more than one Roezan list is named "${cfg.program.listName}"; rename or delete the extra one` };
-  if (matches.length === 1) return { ready: true, listId: Number(matches[0].id), created: false };
-  if (!allowCreate || dryRun) return { ready: false, reason: `Roezan list "${cfg.program.listName}" doesn't exist yet${dryRun ? " (a real run creates it)" : "; the scheduler creates it on its next run"}` };
-  const made = await client.createList(cfg.program.listName);
-  if (!made.ok || typeof made.data.id !== "number") {
-    return { ready: false, reason: made.ok ? "Roezan list creation returned no id" : `Roezan list "${cfg.program.listName}" could not be created (${describe(made, "POST lists")})` };
-  }
-  return { ready: true, listId: made.data.id, created: made.data.created === true };
+  return findOrCreateList(client, cfg.program.listName, allowCreate, dryRun);
 }
 
 /** No allowlist: everyone. An allowlist (even an empty, unreadable one): only its numbers. */

@@ -121,7 +121,9 @@ const SECTIONS: LegalSection[] = [
         <h4>Offers &amp; Puppy Updates</h4>
         <p>
           If you separately opt in to Offers &amp; Puppy Updates, you consent to receive marketing text messages
-          from The Puppy Plugs concerning available puppies, special offers, and service updates.
+          from The Puppy Plugs concerning available puppies, special offers, and service updates. You can opt in on
+          any of our forms; you will receive one text confirming your subscription, and opting in again on another
+          form does not send another confirmation.
         </p>
 
         <h4>Pick Your Puppy Live Event Texts</h4>
