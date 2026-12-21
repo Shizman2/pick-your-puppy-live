@@ -41,11 +41,15 @@ export default async function ContactPage() {
       <div className="contact-info-section">
         <h2>Contact Information</h2>
         <p className="contact-info-business">The Puppy Plugs</p>
+        {/* Two numbers: the toll-free line takes texts only; calls go to the cell. */}
         <p className="contact-info-line">
-          Phone: <a href="tel:2677743553">267-774-3553</a>
+          Text Us: <a href="sms:+18448540569">1-844-854-0569</a> (texting only)
         </p>
         <p className="contact-info-line">
-          Email: <a href="mailto:thepuppyplugsonline@gmail.com">thepuppyplugsonline@gmail.com</a>
+          Call Us: <a href="tel:2677743553">267-774-3553</a> (calls)
+        </p>
+        <p className="contact-info-line">
+          Email Us: <a href="mailto:thepuppyplugsonline@gmail.com">thepuppyplugsonline@gmail.com</a>
         </p>
       </div>
 
