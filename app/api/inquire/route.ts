@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "../../../lib/supabase/admin";
 import { normalizePhone, normalizeEmail } from "../../../lib/normalize";
@@ -523,6 +524,11 @@ export async function POST(request: NextRequest) {
     isNewContact: isNew,
     flaggedDuplicate: Boolean(flaggedDuplicate),
     eventSlug,
+    // Meta Pixel dedup key for this one saved registration: a one-way hash
+    // of the inquiry id (unique per registration, reveals nothing about the
+    // person or the record). See lib/meta-pixel/client.ts.
+    conversionId:
+      inquiryType === "pypl" ? createHash("sha256").update(`pypl-registration:${inquiryId}`).digest("hex").slice(0, 32) : undefined,
   });
 
   // If recordAnalyticsEvent minted a brand-new visitor/session (only

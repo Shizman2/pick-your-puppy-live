@@ -161,21 +161,88 @@ export function isServerConfirmedInquiry(res: { ok: boolean }, data: unknown): b
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** CompleteRegistration for a saved Pick Your Puppy Live registration, once per event per browser. */
-export function metaTrackPyplRegistration(eventSlug: string | null | undefined): void {
+function readConversionStore(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(CONVERSION_STORE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Calls back once Meta's own script has loaded (it sets fbq.callMethod),
+ * which is when queued events are actually sent. Gives up after
+ * `timeoutMs` - e.g. when the script is blocked - without calling back.
+ */
+function whenMetaScriptLoaded(fbq: Fbq, onLoaded: () => void, timeoutMs = 15000): void {
+  if (fbq.callMethod) {
+    onLoaded();
+    return;
+  }
+  const started = Date.now();
+  const timer = window.setInterval(() => {
+    try {
+      if (fbq.callMethod) {
+        window.clearInterval(timer);
+        onLoaded();
+      } else if (Date.now() - started > timeoutMs) {
+        window.clearInterval(timer);
+      }
+    } catch {
+      window.clearInterval(timer);
+    }
+  }, 200);
+}
+
+/**
+ * CompleteRegistration for one saved Pick Your Puppy Live registration.
+ *
+ * Deduplicated by the registration itself: `conversionId` is the server's
+ * one-way hash of the saved registration (see app/api/inquire/route.ts).
+ * It is also sent as Meta's eventID, so Meta drops any repeat. A new
+ * registration always has a new id and is always counted; the same one is
+ * never counted twice.
+ *
+ * Nothing is recorded as tracked when the pixel is off (excluded device,
+ * GPC, non-production host), and the stored record is written only after
+ * Meta's script has loaded and taken the event - so a blocked or failed
+ * pixel never marks a registration as tracked.
+ */
+export function metaTrackPyplRegistration(conversionId: string | null | undefined): void {
   const fbq = ensurePixel();
   if (!fbq) return;
-  if (!claimConversion(`pypl_registration:${eventSlug || "no_event"}`, 30 * DAY_MS)) return;
+  const id = typeof conversionId === "string" && /^[a-f0-9]{16,64}$/.test(conversionId) ? conversionId : null;
+  const key = id ? `pypl_registration:${id}` : null;
+  if (key) {
+    if (firedThisPage.has(key) || typeof readConversionStore()[key] === "number") return;
+    firedThisPage.add(key);
+  }
   try {
     fbq(
       "track",
       "CompleteRegistration",
       { content_name: "Pick Your Puppy Live", content_category: "pypl_registration", status: true },
-      { eventID: newEventId("pypl-reg") }
+      { eventID: id ? `pypl-reg-${id}` : newEventId("pypl-reg") }
     );
   } catch {
-    // ignore
+    if (key) firedThisPage.delete(key);
+    return;
   }
+  if (!key) return;
+  whenMetaScriptLoaded(fbq, () => {
+    try {
+      const now = Date.now();
+      const store = readConversionStore();
+      store[key] = now;
+      for (const k of Object.keys(store)) {
+        if (typeof store[k] !== "number" || now - store[k] > 30 * 24 * 60 * 60 * 1000) delete store[k];
+      }
+      window.localStorage.setItem(CONVERSION_STORE_KEY, JSON.stringify(store));
+    } catch {
+      // Storage unavailable: the in-page guard above still applies.
+    }
+  });
 }
 
 /** Lead for a saved Puppy Finder request, at most once per browser per 24 hours. */

@@ -163,7 +163,7 @@ export default function InquireForm({
         // Meta Pixel conversions: only for a saved inquiry (never the
         // honeypot's fake success); best-effort, never throws.
         if (isServerConfirmedInquiry(res, data)) {
-          if (inquiryType === "pypl") metaTrackPyplRegistration(data.eventSlug);
+          if (inquiryType === "pypl") metaTrackPyplRegistration(data.conversionId);
           else if (inquiryType === "puppy_finder") metaTrackPuppyFinderLead();
           else if (inquiryType === "puppy_interest") metaTrackPuppyInquiryLead({ slug: initialPuppySlug, name: initialPuppyName });
         }

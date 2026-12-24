@@ -26,6 +26,8 @@ const fakeWindow: Record<string, unknown> = {
   localStorage: makeStorage(),
   setTimeout,
   clearTimeout,
+  setInterval,
+  clearInterval,
 };
 const fakeDocument = {
   cookie: "",
@@ -133,19 +135,79 @@ test("ViewContent: once per page view of a listing, with listing details only", 
   assert.equal(tracked("ViewContent").length, 2, "returning to the listing counts again");
 });
 
-test("CompleteRegistration: once per event per browser, unique eventID, no personal data", () => {
+const REG_A = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+const REG_B = "0f9e8d7c6b5a49382716f5e4d3c2b1a0";
+const REG_C = "1234567890abcdef1234567890abcdef";
+const stored = () => JSON.parse((fakeWindow.localStorage as Storage).getItem("tpp_meta_conversions") || "{}");
+const fbqObj = () => fakeWindow.fbq as { callMethod?: (...a: unknown[]) => void; queue: unknown[] };
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("CompleteRegistration: Meta script not loaded yet -> sent once loaded, recorded only then", async () => {
   loc.pathname = "/inquire";
-  client.metaTrackPyplRegistration("dec-28-show");
-  client.metaTrackPyplRegistration("dec-28-show"); // double submit / re-render
+  assert.equal(fbqObj().callMethod, undefined, "fbevents.js has not loaded in this fake page");
+  client.metaTrackPyplRegistration(REG_A);
+  client.metaTrackPyplRegistration(REG_A); // double submit / re-render
   const regs = tracked("CompleteRegistration");
   assert.equal(regs.length, 1);
   assert.deepEqual(regs[0][2], { content_name: "Pick Your Puppy Live", content_category: "pypl_registration", status: true });
-  assert.match(String((regs[0][3] as { eventID: string }).eventID), /^pypl-reg-/);
+  assert.deepEqual(regs[0][3], { eventID: `pypl-reg-${REG_A}` }, "eventID is the registration's id, so Meta also drops repeats");
+  assert.equal(stored()[`pypl_registration:${REG_A}`], undefined, "not recorded while Meta's script has not taken the event");
 
-  client.metaTrackPyplRegistration("jan-04-show");
-  assert.equal(tracked("CompleteRegistration").length, 2, "a later show is a new registration");
-  const ids = tracked("CompleteRegistration").map((c) => (c[3] as { eventID: string }).eventID);
-  assert.notEqual(ids[0], ids[1]);
+  // Meta's script finishes loading: it sets callMethod (queued events are sent).
+  fbqObj().callMethod = (...args: unknown[]) => void fbqObj().queue.push(args);
+  await wait(450);
+  assert.equal(typeof stored()[`pypl_registration:${REG_A}`], "number", "recorded once delivered");
+});
+
+test("CompleteRegistration: each confirmed registration counts, even for the same show in the same browser", () => {
+  client.metaTrackPyplRegistration(REG_B); // a different person, same show
+  const regs = tracked("CompleteRegistration");
+  assert.equal(regs.length, 2);
+  assert.deepEqual(regs[1][3], { eventID: `pypl-reg-${REG_B}` });
+  assert.equal(typeof stored()[`pypl_registration:${REG_B}`], "number", "script loaded: recorded right away");
+});
+
+test("CompleteRegistration: a registration already recorded on an earlier page load is not re-sent", () => {
+  const storage = fakeWindow.localStorage as Storage;
+  const s = stored();
+  s[`pypl_registration:${REG_C}`] = Date.now() - 60 * 1000;
+  storage.setItem("tpp_meta_conversions", JSON.stringify(s));
+  const before = tracked("CompleteRegistration").length;
+  client.metaTrackPyplRegistration(REG_C);
+  assert.equal(tracked("CompleteRegistration").length, before);
+});
+
+test("CompleteRegistration: old browser+show guards (pre-fix) no longer block anything", () => {
+  const storage = fakeWindow.localStorage as Storage;
+  const s = stored();
+  s["pypl_registration:nr7jvrjhbk5c2rxihqswwu"] = Date.now() - 60 * 60 * 1000;
+  storage.setItem("tpp_meta_conversions", JSON.stringify(s));
+  const before = tracked("CompleteRegistration").length;
+  client.metaTrackPyplRegistration("fedcba9876543210fedcba9876543210");
+  assert.equal(tracked("CompleteRegistration").length, before + 1);
+});
+
+test("CompleteRegistration while the device is excluded: nothing sent, nothing marked; counts once tracking is allowed", () => {
+  const REG_X = "99999999aaaaaaaabbbbbbbbcccccccc";
+  const before = tracked("CompleteRegistration").length;
+  fakeDocument.cookie = "analytics_excluded=true";
+  client.metaTrackPyplRegistration(REG_X);
+  assert.equal(tracked("CompleteRegistration").length, before, "pixel off: no event");
+  assert.equal(stored()[`pypl_registration:${REG_X}`], undefined, "pixel off: not marked as tracked");
+  fakeDocument.cookie = "";
+  client.metaTrackPyplRegistration(REG_X);
+  assert.equal(tracked("CompleteRegistration").length, before + 1, "same registration, pixel on: counted");
+});
+
+test("CompleteRegistration: missing/invalid id still counts the confirmed registration, with a random eventID and nothing stored", () => {
+  const before = tracked("CompleteRegistration").length;
+  const keysBefore = Object.keys(stored()).length;
+  client.metaTrackPyplRegistration(undefined);
+  client.metaTrackPyplRegistration("not-a-hash<script>");
+  const regs = tracked("CompleteRegistration");
+  assert.equal(regs.length, before + 2);
+  assert.match(String((regs[regs.length - 1][3] as { eventID: string }).eventID), /^pypl-reg-[0-9a-f-]{20,}$/);
+  assert.equal(Object.keys(stored()).length, keysBefore);
 });
 
 test("Lead: Puppy Finder vs puppy inquiry are distinguishable and de-duplicated", () => {
@@ -173,7 +235,6 @@ test("Lead: Puppy Finder vs puppy inquiry are distinguishable and de-duplicated"
 test("conversion guard is stored in localStorage, so it survives a reload", () => {
   const raw = (fakeWindow.localStorage as Storage).getItem("tpp_meta_conversions");
   const store = JSON.parse(raw!);
-  assert.equal(typeof store["pypl_registration:dec-28-show"], "number");
   assert.equal(typeof store["lead:puppy_finder"], "number");
   assert.equal(typeof store["lead:puppy_inquiry:nick-shipoo"], "number");
 });
