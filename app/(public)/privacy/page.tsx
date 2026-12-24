@@ -83,7 +83,7 @@ const SECTIONS: LegalSection[] = [
   },
   {
     id: "cookies-website-analytics",
-    title: "Cookies & Website Analytics",
+    title: "Cookies, Website Analytics & Advertising",
     body: (
       <>
         <p>
@@ -94,6 +94,22 @@ const SECTIONS: LegalSection[] = [
         <p>
           You may be able to control certain cookies or browser storage through your browser settings. Disabling
           these technologies may affect some website features.
+        </p>
+        <p>
+          <strong>Meta Pixel.</strong> ThePuppyPlugs.com and PickYourPuppyLive.com use the Meta Pixel, a tool
+          provided by Meta Platforms, Inc., to measure and improve our advertising on Facebook and Instagram. The
+          Meta Pixel may place or read cookies in your browser and send Meta information about your visit, such as
+          the pages you view, the puppy listings you look at, clicks on our Pick Your Puppy Live registration
+          buttons, and whether you completed a Pick Your Puppy Live registration, Puppy Finder request, or puppy
+          inquiry, together with technical information such as your IP address, browser and device type, and the
+          advertisement that brought you to our website.
+        </p>
+        <p>
+          We do not send Meta your name, email address, phone number, or the contents of the forms you submit. Meta
+          may combine the information it receives with other information it has about you, for example if you are
+          logged in to Facebook or Instagram, and uses it as described in <a href="https://www.facebook.com/privacy/policy" target="_blank" rel="noopener noreferrer">Meta&rsquo;s Privacy Policy</a>. The Meta Pixel is not used
+          on our administrative pages, partner portal, Pick Your Puppy Live waiting room, or pages whose web
+          address contains a personal link, such as unsubscribe links.
         </p>
       </>
     ),
@@ -106,6 +122,10 @@ const SECTIONS: LegalSection[] = [
         <p>
           We may share information with service providers that assist us in operating our website, communications,
           technology, analytics, or other services necessary to operate The Puppy Plugs.
+        </p>
+        <p>
+          Through the Meta Pixel described in &ldquo;Cookies, Website Analytics &amp; Advertising,&rdquo; Meta
+          receives information about activity on our websites so we can measure and improve our advertising.
         </p>
         <p>
           We may also disclose information when reasonably necessary to comply with applicable law, respond to
@@ -153,6 +173,16 @@ const SECTIONS: LegalSection[] = [
           If you have opted in to SMS messages, you may reply STOP at any time to opt out. You may reply HELP for
           assistance.
         </p>
+        <p>
+          You can limit Meta Pixel tracking by blocking or deleting cookies in your browser settings, using a browser
+          or extension that blocks tracking, or turning on Global Privacy Control (GPC) in your browser. When our
+          websites detect a GPC signal, the Meta Pixel is not loaded. You can also control how Meta uses information
+          to show you ads in your{" "}
+          <a href="https://www.facebook.com/adpreferences" target="_blank" rel="noopener noreferrer">
+            Facebook or Instagram ad preferences
+          </a>
+          .
+        </p>
       </>
     ),
   },
@@ -199,11 +229,12 @@ export default function PrivacyPolicyPage() {
     <div className="legal-page">
       <div className="legal-hero">
         <h1>Privacy Policy</h1>
-        <p className="legal-updated">Last updated: December 18, 2026</p>
+        <p className="legal-updated">Last updated: December 24, 2026</p>
         <p className="legal-intro">
           The Puppy Plugs respects your privacy. This Privacy Policy explains how we collect, use, and protect
-          information when you visit ThePuppyPlugs.com, contact us about a puppy, use our Puppy Finder service, or
-          otherwise interact with our website and services.
+          information when you visit ThePuppyPlugs.com or PickYourPuppyLive.com, contact us about a puppy, use our
+          Puppy Finder service, register for Pick Your Puppy Live, or otherwise interact with our websites and
+          services.
         </p>
       </div>
 

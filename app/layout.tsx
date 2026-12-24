@@ -1,6 +1,7 @@
 import "./globals.css";
 import type { Metadata } from "next";
 import AffiliateClickCapture from "../components/public/AffiliateClickCapture";
+import MetaPixel from "../components/public/MetaPixel";
 import { SITE_URL, SITE_NAME, OG_IMAGES } from "../lib/seo";
 
 // Applies to the non-public sections (show waiting room, inquire, partner
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <AffiliateClickCapture />
+        <MetaPixel />
         {children}
       </body>
     </html>

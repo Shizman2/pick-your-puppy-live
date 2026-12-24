@@ -6,7 +6,7 @@
 // lib/analytics/trackClient.ts and lib/analytics/ingest.ts). Hostname-
 // based, never IP-based, per explicit instruction.
 
-const NON_PRODUCTION_HOSTNAME_SUBSTRINGS = [
+export const NON_PRODUCTION_HOSTNAME_SUBSTRINGS = [
   "localhost",
   "127.0.0.1",
   "0.0.0.0",

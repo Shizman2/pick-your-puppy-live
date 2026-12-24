@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import PhoneInput from "../../../components/PhoneInput";
+import { isServerConfirmedInquiry, metaTrackPuppyFinderLead } from "../../../lib/meta-pixel/client";
 import {
   PUPPY_FINDER_OFFERS_LABEL,
   PUPPY_FINDER_OFFERS_TEXT,
@@ -114,6 +115,8 @@ export default function FinderForm() {
       });
       const data = await res.json();
       if (data.success) {
+        // Meta Pixel Lead: saved requests only; best-effort, never throws.
+        if (isServerConfirmedInquiry(res, data)) metaTrackPuppyFinderLead();
         setSuccess(true);
       } else {
         setError(data.error || "We couldn't send your message. Please try again.");

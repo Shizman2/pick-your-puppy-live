@@ -9,6 +9,7 @@ import { getSellerPhoneNumber } from "../../../../lib/content";
 import { STATUS_DISPLAY_LABEL, BADGE_DISPLAY_LABEL, formatPriceFromCents, displayBadgeTag } from "../../../../lib/puppyTypes";
 import FavoriteButton from "../../../../components/public/FavoriteButton";
 import PuppyViewTracker from "../../../../components/public/PuppyViewTracker";
+import MetaViewContent from "../../../../components/public/MetaViewContent";
 import PuppyFinderBanner from "../../../../components/public/PuppyFinderBanner";
 import BreedProfileSection from "../../../../components/public/BreedProfileSection";
 import PuppyGallery from "./PuppyGallery";
@@ -90,6 +91,7 @@ export default async function PuppyDetailPage({ params }: { params: { slug: stri
   return (
     <>
       <PuppyViewTracker puppyId={puppy.id} />
+      <MetaViewContent slug={puppy.slug} name={puppyName} breed={puppy.breed} />
       <PlacementSlot pageType="puppy_detail" slot="global_below_header" pageIdentifier={puppy.id} />
       <PlacementPreviewOverlay pageType="puppy_detail" slot="global_below_header" pageIdentifier={puppy.id} />
 

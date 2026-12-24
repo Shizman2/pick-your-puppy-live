@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { trackCta } from "../../../../../lib/analytics/trackClient";
+import { isServerConfirmedInquiry, metaTrackPuppyInquiryLead } from "../../../../../lib/meta-pixel/client";
 import {
   PUPPY_INQUIRY_OFFERS_LABEL,
   PUPPY_INQUIRY_OFFERS_TEXT,
@@ -102,6 +103,8 @@ export default function PuppyContactPanel({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
+        // Meta Pixel Lead: saved inquiries only; best-effort, never throws.
+        if (isServerConfirmedInquiry(res, data)) metaTrackPuppyInquiryLead({ slug, name: puppyName });
         setStatus("success");
         // Bring the confirmation into view (it replaces the form in place).
         requestAnimationFrame(() =>

@@ -10,6 +10,12 @@ import {
 } from "../../lib/pypl-sms/consent";
 import { PUPPY_FINDER_OFFERS_TEXT } from "../../lib/puppy-finder-sms/consent";
 import { PYPL_MARKETING_SMS_CONSENT_VERSION } from "../../lib/marketing-sms/consent";
+import {
+  isServerConfirmedInquiry,
+  metaTrackPuppyFinderLead,
+  metaTrackPuppyInquiryLead,
+  metaTrackPyplRegistration,
+} from "../../lib/meta-pixel/client";
 
 type InquiryType = "puppy_interest" | "puppy_finder" | "pypl" | "general";
 
@@ -154,6 +160,13 @@ export default function InquireForm({
       const data = await res.json();
 
       if (data.success) {
+        // Meta Pixel conversions: only for a saved inquiry (never the
+        // honeypot's fake success); best-effort, never throws.
+        if (isServerConfirmedInquiry(res, data)) {
+          if (inquiryType === "pypl") metaTrackPyplRegistration(data.eventSlug);
+          else if (inquiryType === "puppy_finder") metaTrackPuppyFinderLead();
+          else if (inquiryType === "puppy_interest") metaTrackPuppyInquiryLead({ slug: initialPuppySlug, name: initialPuppyName });
+        }
         if (inquiryType === "pypl" && data.eventSlug) {
           // Instant, open access - no approval step. The confirmation
           // screen shows briefly, then redirects straight to their

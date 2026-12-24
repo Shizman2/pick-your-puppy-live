@@ -1,4 +1,5 @@
 import { START_PAGE_SOURCE, WEBINAR_PAGE_SOURCE } from "./sources.generated";
+import { metaPixelLandingScript } from "../meta-pixel/landing";
 
 /**
  * Pick Your Puppy Live landing pages, recovered from the expired GHL funnel
@@ -16,6 +17,8 @@ import { START_PAGE_SOURCE, WEBINAR_PAGE_SOURCE } from "./sources.generated";
  *     - GHL's page wrapper (sections/rows/columns + the CSS that styled
  *       them) is reproduced so spacing matches the live pages exactly
  *     - share images, background texture and favicon are self-hosted
+ *     - the Meta Pixel (PageView, Reserve-button clicks, UTM/fbclid
+ *       forwarding to the registration page) - see lib/meta-pixel/landing.ts
  */
 
 const SITE_URL = "https://thepuppyplugs.com";
@@ -99,7 +102,7 @@ function headTags({ title, tabTitle, description, image }: HeadMeta): string {
 function ghlDocument(meta: HeadMeta, ids: GhlIds, customCode: string): string {
   const { section, row, col, code } = ids;
   return (
-    `<!DOCTYPE html><html lang="en"><head>${headTags(meta)}<style>${ghlCss(ids)}</style></head>` +
+    `<!DOCTYPE html><html lang="en"><head>${headTags(meta)}${metaPixelLandingScript()}<style>${ghlCss(ids)}</style></head>` +
     `<body><div class="none bg-fixed"></div>` +
     `<div id="preview-container" class="preview-container hl_page-preview--content">` +
     `<div id="${section}" class="fullSection c-section c-wrapper ${section}"><div class="inner">` +
