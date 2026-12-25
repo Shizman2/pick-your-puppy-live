@@ -54,6 +54,15 @@ test("errors are returned with the token scrubbed", async () => {
   assert.match(r.error.message, /\[hidden\]/);
 });
 
+test("keeps Meta's plain-language explanation and trace id", async () => {
+  respond({ error: { message: "Invalid parameter", code: 100, error_subcode: 1815001, type: "OAuthException", error_user_title: "Bad value", error_user_msg: `Param x is wrong ${TOKEN}`, fbtrace_id: "Abc123" } }, 400);
+  const r = await getMetaAccount(metaAdsConfig()!);
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.deepEqual([r.error.code, r.error.subcode, r.error.userTitle, r.error.traceId], [100, 1815001, "Bad value", "Abc123"]);
+  assert.ok(!r.error.userMessage!.includes(TOKEN));
+});
+
 test("network failures don't throw", async () => {
   globalThis.fetch = (async () => { throw new Error(`boom ${TOKEN}`); }) as typeof fetch;
   const r = await getMetaAccount(metaAdsConfig()!);

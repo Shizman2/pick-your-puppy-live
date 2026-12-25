@@ -116,7 +116,7 @@ describe("getCombinedAdSpend", () => {
     if (r.meta.state === "error") {
       assert.equal(r.meta.kind, "token");
       assert.ok(!r.meta.message.includes(TOKEN));
-      assert.match(r.meta.message, /^Meta error 190 \(OAuthException\): Error validating access token \[hidden\]/);
+      assert.match(r.meta.message, /^Meta error 190 \(OAuthException\) on ad account: Error validating access token \[hidden\]/);
     }
     assert.deepEqual([r.totalCents, r.metaCents, r.known], [7000, null, true]);
   });
@@ -127,8 +127,19 @@ describe("getCombinedAdSpend", () => {
     assert.equal(r.meta.state, "error");
     if (r.meta.state === "error") {
       assert.equal(r.meta.kind, "setup");
-      assert.match(r.meta.message, /^Meta error 100\/33 \(GraphMethodException\): Unsupported get request/);
+      assert.match(r.meta.message, /^Meta error 100\/33 \(GraphMethodException\) on ad account: Unsupported get request/);
     }
+  });
+
+  it("names the failing request and includes Meta's explanation", async () => {
+    fakeMeta((url) =>
+      url.pathname.endsWith("/insights")
+        ? { status: 400, body: { error: { message: "Invalid parameter", code: 100, error_subcode: 1815001, type: "OAuthException", error_user_msg: "Explain", fbtrace_id: "T1" } } }
+        : healthyMeta(url),
+    );
+    const r = await getCombinedAdSpend(start, end);
+    assert.equal(r.meta.state, "error");
+    if (r.meta.state === "error") assert.equal(r.meta.message, "Meta error 100/1815001 (OAuthException) on insights 2026-12-24..2026-12-25: Invalid parameter - Explain [trace T1]");
   });
 
   it("network failure: same fallback", async () => {

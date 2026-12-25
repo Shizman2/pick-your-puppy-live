@@ -77,7 +77,7 @@ const cachedMetaAccountTimezone = unstable_cache(
     const cfg = metaAdsConfig();
     if (!cfg) throwMeta({ code: null, subcode: null, type: null, message: "not configured" });
     const r = await getMetaAccount(cfg);
-    if (!r.ok) throwMeta(r.error);
+    if (!r.ok) throwMeta({ ...r.error, request: "ad account" });
     return r.data.timezone_name || BUSINESS_TIME_ZONE;
   },
   ["meta-ads-account-timezone"],
@@ -89,7 +89,7 @@ const cachedMetaCampaigns = unstable_cache(
     const cfg = metaAdsConfig();
     if (!cfg) throwMeta({ code: null, subcode: null, type: null, message: "not configured" });
     const r = await getMetaCampaigns(cfg);
-    if (!r.ok) throwMeta(r.error);
+    if (!r.ok) throwMeta({ ...r.error, request: "campaigns" });
     return r.data.map((c) => ({ id: c.id, name: c.name, effectiveStatus: c.effective_status }));
   },
   ["meta-ads-campaigns"],
@@ -102,7 +102,7 @@ const cachedMetaSpend = unstable_cache(
     const cfg = metaAdsConfig();
     if (!cfg) throwMeta({ code: null, subcode: null, type: null, message: "not configured" });
     const r = await getMetaDailySpend(cfg, since, until);
-    if (!r.ok) throwMeta(r.error);
+    if (!r.ok) throwMeta({ ...r.error, request: `insights ${since}..${until}` });
     const byCampaign = new Map<string, MetaCampaignSpend>();
     for (const row of r.data) {
       const g = byCampaign.get(row.campaign_id) || { campaignId: row.campaign_id, campaignName: row.campaign_name, amountCents: 0 };
@@ -130,7 +130,8 @@ function metaErrorOf(err: unknown): MetaError {
 /** "Meta error 100/33 (OAuthException): ..." - Meta's own code and text, token already scrubbed. */
 function describeMetaError(e: MetaError): string {
   const code = e.code === null ? "" : ` ${e.code}${e.subcode ? `/${e.subcode}` : ""}`;
-  return `Meta error${code}${e.type ? ` (${e.type})` : ""}: ${e.message}`;
+  const explain = [e.userTitle, e.userMessage].filter(Boolean).join(" - ");
+  return `Meta error${code}${e.type ? ` (${e.type})` : ""}${e.request ? ` on ${e.request}` : ""}: ${e.message}${explain ? ` - ${explain}` : ""}${e.traceId ? ` [trace ${e.traceId}]` : ""}`;
 }
 
 /**

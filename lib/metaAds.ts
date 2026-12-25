@@ -21,14 +21,25 @@ export function metaAdsConfig(): MetaConfig | null {
   return { token, accountId: raw };
 }
 
-export type MetaError = { code: number | null; subcode: number | null; type: string | null; message: string };
+export type MetaError = {
+  code: number | null;
+  subcode: number | null;
+  type: string | null;
+  message: string;
+  /** Meta's plain-language explanation (error_user_title / error_user_msg), when given. */
+  userTitle?: string | null;
+  userMessage?: string | null;
+  traceId?: string | null;
+  /** Which request failed, e.g. "insights" - set by the caller. */
+  request?: string;
+};
 export type MetaResult<T> = { ok: true; data: T } | { ok: false; error: MetaError };
 
 function scrub(text: string, token: string): string {
   return token ? text.split(token).join("[hidden]") : text;
 }
 
-async function metaGet<T>(cfg: MetaConfig, path: string, params: Record<string, string>): Promise<MetaResult<T>> {
+export async function metaGet<T>(cfg: MetaConfig, path: string, params: Record<string, string>): Promise<MetaResult<T>> {
   const url = new URL(`${GRAPH}/${path}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   try {
@@ -48,6 +59,9 @@ async function metaGet<T>(cfg: MetaConfig, path: string, params: Record<string, 
           subcode: typeof e.error_subcode === "number" ? e.error_subcode : null,
           type: typeof e.type === "string" ? e.type : null,
           message: scrub(String(e.message || `HTTP ${res.status}`), cfg.token).slice(0, 300),
+          userTitle: typeof e.error_user_title === "string" ? scrub(e.error_user_title, cfg.token).slice(0, 200) : null,
+          userMessage: typeof e.error_user_msg === "string" ? scrub(e.error_user_msg, cfg.token).slice(0, 400) : null,
+          traceId: typeof e.fbtrace_id === "string" ? e.fbtrace_id.slice(0, 64) : null,
         },
       };
     }
