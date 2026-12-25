@@ -14,11 +14,16 @@ export default function KpiCards({ data }: { data: AnalyticsDashboard }) {
         {data.adSpendCents === null ? (
           <>
             <div className="adash-kpi-value adash-kpi-value--muted">Unavailable</div>
-            <Link href="/admin/dashboard" className="adash-pill">No spend recorded</Link>
+            {data.metaState === "error" ? (
+              <span className="adash-pill">Meta Ads unavailable</span>
+            ) : (
+              <Link href="/admin/dashboard" className="adash-pill">No spend recorded</Link>
+            )}
           </>
         ) : (
           <div className="adash-kpi-value">{formatMoney(data.adSpendCents)}</div>
         )}
+        {data.adSpendNote && <div className="adash-kpi-note">{data.adSpendNote}</div>}
       </div>
 
       <div className="adash-kpi adash-kpi--amber">

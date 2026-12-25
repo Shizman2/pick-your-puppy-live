@@ -7,7 +7,8 @@ import {
   getFunnelDataForRange,
   type MetricComparison,
 } from "./analytics/queries";
-import { getAdSpendTotal } from "./adSpend";
+import { getAdSpendTotal, getCombinedAdSpend } from "./adSpend";
+import { metaSpendNote } from "./adSpendCombine";
 import type { SalesGoalRow } from "./goalTypes";
 
 export interface PeriodFinancials {
@@ -168,6 +169,9 @@ export interface ScorecardMetrics {
   grossProfitCents: MetricComparison;
   leads: MetricComparison;
   adSpendCents: MetricComparison;
+  /** Meta Ads connection state behind adSpendCents, and a short note to show with it (null = nothing to say). */
+  adSpendMetaState: "connected" | "not_configured" | "error";
+  adSpendNote: string | null;
 }
 
 /**
@@ -185,7 +189,7 @@ export async function getScorecardMetrics(start: Date, end: Date): Promise<Score
     getPeriodFinancials(prevStart, prevEnd),
     countNewContacts(start, end),
     countNewContacts(prevStart, prevEnd),
-    getAdSpendTotal(start, end),
+    getCombinedAdSpend(start, end),
     getAdSpendTotal(prevStart, prevEnd),
   ]);
 
@@ -194,7 +198,9 @@ export async function getScorecardMetrics(start: Date, end: Date): Promise<Score
     revenueCents: computeComparison(current.revenueCents, previous.revenueCents),
     grossProfitCents: computeComparison(current.grossProfitCents, previous.grossProfitCents),
     leads: computeComparison(leadsNow, leadsPrev),
-    adSpendCents: computeComparison(adSpendNow, adSpendPrev),
+    adSpendCents: computeComparison(adSpendNow.totalCents, adSpendPrev),
+    adSpendMetaState: adSpendNow.meta.state,
+    adSpendNote: metaSpendNote(adSpendNow.meta),
   };
 }
 

@@ -11,20 +11,24 @@ function todayDateInput(): string {
 }
 
 /**
- * V1 manual ad spend logging (no Meta/Google API integration) - see the
+ * Manual ad spend logging. Meta Ads spend is pulled automatically (see
+ * lib/adSpend.ts getCombinedAdSpend); while Meta is connected, manual
+ * "Meta" entries are not counted, so this is for Google, TikTok and other
+ * platforms (and Meta only as a fallback if Meta can't be reached) - see the
  * approved Q4 Business Scorecard audit. Rendered on BOTH Admin ->
  * Analytics and the Business Dashboard's Marketing Performance section
  * (the primary place an owner expects to log advertising expenses, per
  * the Job 2 Financial Correction) - same component, same server
  * actions, no duplicated management system.
  */
-export default function AdSpendCard({ entries }: { entries: AdSpendEntryRow[] }) {
+export default function AdSpendCard({ entries, metaConnected = false }: { entries: AdSpendEntryRow[]; metaConnected?: boolean }) {
+  const defaultPlatform: AdSpendPlatform = metaConnected ? "google" : "meta";
   const router = useRouter();
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [date, setDate] = useState(todayDateInput());
   const [amount, setAmount] = useState("");
-  const [platform, setPlatform] = useState<AdSpendPlatform>("meta");
+  const [platform, setPlatform] = useState<AdSpendPlatform>(defaultPlatform);
   const [campaign, setCampaign] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
@@ -35,7 +39,7 @@ export default function AdSpendCard({ entries }: { entries: AdSpendEntryRow[] })
     setEditingId(null);
     setDate(todayDateInput());
     setAmount("");
-    setPlatform("meta");
+    setPlatform(defaultPlatform);
     setCampaign("");
     setNote("");
     setError(null);
@@ -105,6 +109,13 @@ export default function AdSpendCard({ entries }: { entries: AdSpendEntryRow[] })
         </button>
       </div>
 
+      {metaConnected && (
+        <p className="analytics-empty" style={{ marginTop: 0 }}>
+          Meta Ads spend is added automatically. Log spend here for Google, TikTok and other platforms. Manual Meta entries aren&apos;t counted
+          while Meta is connected.
+        </p>
+      )}
+
       {showForm && (
         <div style={{ marginBottom: 16 }}>
           {error && <div className="inquire-error">{error}</div>}
@@ -169,6 +180,7 @@ export default function AdSpendCard({ entries }: { entries: AdSpendEntryRow[] })
                 <span className="analytics-table-label-sub">
                   {e.spend_date}
                   {e.note ? ` · ${e.note}` : ""}
+                  {metaConnected && e.platform === "meta" ? " · Not counted (Meta synced automatically)" : ""}
                 </span>
               </div>
               <div className="analytics-table-metric">

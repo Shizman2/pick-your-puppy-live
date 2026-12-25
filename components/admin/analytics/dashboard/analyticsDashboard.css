@@ -219,6 +219,9 @@
 .adash-status--paused { background: #f1f1f3; color: #6b7280; }
 .adash-status--unverified { background: #f1f1f3; color: #6b7280; }
 .adash-status--unverified::before { background: transparent; border: 1.5px solid currentColor; box-sizing: border-box; }
+.adash-status--ended { background: #f1f1f3; color: #6b7280; }
+.adash-status--in_review { background: #eaf1fd; color: #2f5fb3; }
+.adash-status--issue { background: #fdf3e1; color: #a35d00; }
 
 .adash-flag {
   display: block;

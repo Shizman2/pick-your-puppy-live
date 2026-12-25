@@ -157,13 +157,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
                 <div className="dash2-stat-label">📣 Ad Spend</div>
                 <div className="dash2-stat-value">{formatPriceFromCents(scorecard.adSpendCents.value)}</div>
                 <div className="dash2-stat-sub">This period</div>
+                {scorecard.adSpendNote && <div className="dash2-stat-sub">{scorecard.adSpendNote}</div>}
                 <ComparisonLine percentChange={scorecard.adSpendCents.percentChange} />
               </div>
             </div>
 
             <MarketingPerformanceCard data={marketing} />
 
-            <AdSpendCard entries={adSpendEntries} />
+            <AdSpendCard entries={adSpendEntries} metaConnected={scorecard.adSpendMetaState === "connected"} />
 
             <div className="dash2-grid">
               <div>

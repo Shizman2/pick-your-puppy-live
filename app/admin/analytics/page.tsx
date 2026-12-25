@@ -91,7 +91,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: { 
               <ShowcaseFunnelCard funnel={dashboard.funnel} visitorsIncomplete={dashboard.visitorsIncomplete} />
               <LeadSourcesCard sources={dashboard.leadSources} />
             </div>
-            <CampaignPerformanceCard campaigns={dashboard.campaigns} unassignedSpendCents={dashboard.unassignedSpendCents} />
+            <CampaignPerformanceCard campaigns={dashboard.campaigns} unassignedSpendCents={dashboard.unassignedSpendCents} metaState={dashboard.metaState} />
           </div>
         ) : (
           <div className="adash adash-card">

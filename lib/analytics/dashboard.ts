@@ -2,10 +2,12 @@ import "server-only";
 import { createAdminClient } from "../supabase/admin";
 import { getDateWindow, countLandingVisitors, countNewContacts, type DateRangeKey } from "./queries";
 import { LANDING_TEST_ID_PREFIX } from "./constants";
-import { getAdSpendEntriesInRange } from "../adSpend";
+import { getCombinedAdSpend } from "../adSpend";
+import { metaSpendNote } from "../adSpendCombine";
 import { parseLeadSource } from "../leadSource";
 import {
   buildCampaignRows,
+  campaignIdsOf,
   campaignOf,
   overlapsVisitorTrackingGap,
   costPer,
@@ -18,19 +20,25 @@ import {
 
 /**
  * Analytics Dashboard data, all from records the site already keeps:
- *   Ad Spend          ad_spend_entries (Business Dashboard -> Ad Spend); null = none recorded
+ *   Ad Spend          Meta Ads spend (automatic) + manual Ad Spend entries for other platforms
+ *                     (lib/adSpend.ts getCombinedAdSpend); null = unknown (no data), never $0
  *   New Leads         new contacts created in the period (same definition as the Business Dashboard)
  *   Registrations     Pick Your Puppy Live registrations (inquiries, type pypl)
  *   Sales Revenue     recorded sale prices of puppies marked sold in the period (NOT payments
  *                     collected, never list prices) - see summarizeSoldPuppies
  *   Funnel            landing-page visitors -> registrations -> attended (not tracked yet) -> registrants who bought
  *   Lead Sources      form submissions by type, plus PUPPY text leads
- *   Campaigns         ad-attributable leads grouped by utm_campaign, with spend recorded under that campaign
+ *   Campaigns         ad-attributable leads matched to Meta campaigns by campaign ID (utm_id), then
+ *                     name; spend and status from Meta
  * Ad attribution comes from the UTM/fbclid data saved with each form
  * (lib/leadSource.ts) and the landing visit it links to.
  */
 export type AnalyticsDashboard = {
   adSpendCents: number | null;
+  /** Meta Ads connection state for the Ad Spend figures. */
+  metaState: "connected" | "not_configured" | "error";
+  /** Short explanation shown with Ad Spend (e.g. "Meta spend synced automatically"); null = nothing to say. */
+  adSpendNote: string | null;
   newLeads: number;
   adLeads: number;
   costPerLeadCents: number | null;
@@ -66,7 +74,7 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
   const admin = createAdminClient();
   const { start, end } = getDateWindow(range);
 
-  const [inquiriesRes, newContactsRes, newLeads, visitors, spendInRange, soldRes, keywordRes] = await Promise.all([
+  const [inquiriesRes, newContactsRes, newLeads, visitors, adSpend, soldRes, keywordRes] = await Promise.all([
     admin
       .from("inquiries")
       .select("id, contact_id, inquiry_type, created_at, source_url, form_data")
@@ -76,7 +84,7 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
     admin.from("contacts").select("id").gte("created_at", start.toISOString()).lt("created_at", end.toISOString()).limit(10000),
     countNewContacts(start, end),
     countLandingVisitors(start, end),
-    getAdSpendEntriesInRange(start, end),
+    getCombinedAdSpend(start, end),
     admin
       .from("puppies")
       .select("id, sale_price_cents")
@@ -115,7 +123,7 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
   const attributed: (AttributedLead & { inRange: boolean })[] = [];
   for (const q of allInquiries) {
     const { s, l } = touchOf(q);
-    if (isAdAttributed(s, l)) attributed.push({ contactId: q.contact_id, inquiryType: q.inquiry_type, createdAt: q.created_at, campaign: campaignOf(s, l), inRange: inRange(q.created_at) });
+    if (isAdAttributed(s, l)) attributed.push({ contactId: q.contact_id, inquiryType: q.inquiry_type, createdAt: q.created_at, campaign: campaignOf(s, l), campaignIds: campaignIdsOf(s, l), inRange: inRange(q.created_at) });
   }
   const attributedInRange = attributed.filter((a) => a.inRange);
 
@@ -127,7 +135,7 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
   const registrationsRows = inquiries.filter((q) => q.inquiry_type === "pypl");
   const adRegistrations = attributedInRange.filter((a) => a.inquiryType === "pypl").length;
 
-  const adSpendCents = spendInRange && spendInRange.length > 0 ? spendInRange.reduce((sum, e) => sum + e.amountCents, 0) : null;
+  const adSpendCents = adSpend.known ? adSpend.totalCents : null;
 
   // Funnel: registrants in the period who have since bought a puppy (same sale statuses as Puppies Sold).
   const firstRegistration = new Map<string, string>();
@@ -164,11 +172,18 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
     (s) => ALWAYS_SHOWN.has(s.key) || s.count > 0,
   );
 
-  // Status stays "unverified" until it can come from Meta Ads.
-  const { rows: campaigns, unassignedSpendCents } = buildCampaignRows(attributedInRange, spendInRange || []);
+  // Campaign status comes only from Meta; anything Meta doesn't confirm stays "unverified".
+  const { rows: campaigns, unassignedSpendCents } = buildCampaignRows(
+    attributedInRange,
+    adSpend.lines,
+    adSpend.metaCampaigns,
+    adSpend.meta.state === "connected",
+  );
 
   return {
     adSpendCents,
+    metaState: adSpend.meta.state,
+    adSpendNote: metaSpendNote(adSpend.meta),
     newLeads,
     adLeads,
     costPerLeadCents: costPer(adSpendCents, adLeads),

@@ -4,7 +4,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { barPercent, buildCampaignRows, campaignKey, campaignOf, costPer, formatMoney, isAdAttributed, overlapsVisitorTrackingGap, summarizeSoldPuppies } from "./dashboardMath";
+import { barPercent, buildCampaignRows, campaignIdsOf, campaignKey, campaignOf, campaignStatusFromMeta, costPer, formatMoney, isAdAttributed, overlapsVisitorTrackingGap, summarizeSoldPuppies } from "./dashboardMath";
 import { parseLeadSource } from "../leadSource";
 
 const src = (q: string) => parseLeadSource(`https://thepuppyplugs.com/inquire?type=pypl&${q}`);
@@ -55,25 +55,22 @@ describe("costs", () => {
 });
 
 describe("campaign rows", () => {
-  const lead = (contactId: string, campaign: string | null, inquiryType = "pypl") => ({ contactId, inquiryType, createdAt: "2026-12-25T12:00:00Z", campaign });
+  const lead = (contactId: string, campaign: string | null, inquiryType = "pypl", campaignIds: string[] = []) => ({ contactId, inquiryType, createdAt: "2026-12-25T12:00:00Z", campaign, campaignIds });
+  const manual = (amountCents: number, campaignName: string | null) => ({ source: "manual" as const, campaignId: null, campaignName, amountCents });
+  const metaLine = (campaignId: string, campaignName: string, amountCents: number) => ({ source: "meta" as const, campaignId, campaignName, amountCents });
+  const COMEBACK = { id: "120253179928730660", name: "PYPL - Comeback Campaign", effectiveStatus: "ACTIVE" };
+  const OLD = { id: "120251583869790660", name: "PYPL Evergreen", effectiveStatus: "PAUSED" };
 
-  it("groups leads by campaign (distinct people), matches spend by name, computes cost per lead", () => {
+  it("without Meta: groups leads by campaign name (distinct people), matches manual spend by name", () => {
     const { rows, unassignedSpendCents } = buildCampaignRows(
       [lead("a", "PYPL Jan"), lead("a", "PYPL Jan", "puppy_finder"), lead("b", "pypl  jan"), lead("c", "Evergreen", "puppy_finder"), lead("d", null)],
-      [
-        { amountCents: 6000, campaignName: "PYPL Jan", spendDate: "2026-12-24" },
-        { amountCents: 3000, campaignName: null, spendDate: "2026-12-24" },
-        { amountCents: 1500, campaignName: "Brand Video", spendDate: "2026-12-20" },
-      ],
-      new Map([[campaignKey("PYPL Jan"), "active" as const]]),
+      [manual(6000, "PYPL Jan"), manual(3000, null), manual(1500, "Brand Video")],
     );
     assert.equal(unassignedSpendCents, 3000);
     const jan = rows.find((r) => r.name === "PYPL Jan")!;
-    assert.deepEqual(jan, { name: "PYPL Jan", spendCents: 6000, leads: 2, registrations: 2, costPerLeadCents: 3000, status: "active" });
+    assert.deepEqual(jan, { name: "PYPL Jan", campaignId: null, spendCents: 6000, leads: 2, registrations: 2, costPerLeadCents: 3000, costPerRegistrationCents: 3000, status: "unverified" });
     const ever = rows.find((r) => r.name === "Evergreen")!;
-    assert.equal(ever.spendCents, null);
-    assert.equal(ever.costPerLeadCents, null);
-    assert.equal(ever.status, "unverified");
+    assert.deepEqual([ever.spendCents, ever.costPerLeadCents, ever.status], [null, null, "unverified"]);
     const brand = rows.find((r) => r.name === "Brand Video")!;
     assert.deepEqual([brand.leads, brand.spendCents, brand.costPerLeadCents], [0, 1500, null]);
     assert.equal(rows[0].name, "PYPL Jan", "most leads first");
@@ -83,9 +80,69 @@ describe("campaign rows", () => {
     assert.deepEqual(buildCampaignRows([], []), { rows: [], unassignedSpendCents: 0 });
   });
 
-  it("status is never Active unless verified by the ad platform", () => {
-    const { rows } = buildCampaignRows([lead("a", "PYPL Jan")], [{ amountCents: 100, campaignName: "PYPL Jan", spendDate: "2026-12-25" }]);
+  it("status is never Active unless verified by Meta", () => {
+    const { rows } = buildCampaignRows([lead("a", "PYPL Jan")], [manual(100, "PYPL Jan")]);
     assert.equal(rows[0].status, "unverified");
+  });
+
+  it("matches by campaign ID first, even when the UTM name differs from Meta's name", () => {
+    const { rows } = buildCampaignRows(
+      [
+        lead("a", "PYPL - Comeback Campaign - Ad#1", "pypl", [COMEBACK.id]),
+        lead("b", "PYPL - Comeback Campaign - Ad#1", "pypl", [COMEBACK.id]),
+        lead("c", "PYPL - Comeback Campaign - Ad#1", "puppy_finder", [COMEBACK.id]),
+        // older ads: campaign ID in utm_campaign itself
+        lead("d", OLD.id, "pypl", [OLD.id]),
+      ],
+      [metaLine(COMEBACK.id, COMEBACK.name, 9000), metaLine(OLD.id, OLD.name, 0)],
+      [COMEBACK, OLD],
+      true,
+    );
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0], {
+      name: "PYPL - Comeback Campaign",
+      campaignId: COMEBACK.id,
+      spendCents: 9000,
+      leads: 3,
+      registrations: 2,
+      costPerLeadCents: 3000,
+      costPerRegistrationCents: 4500,
+      status: "active",
+    });
+    assert.deepEqual([rows[1].name, rows[1].status, rows[1].spendCents], ["PYPL Evergreen", "paused", 0]);
+  });
+
+  it("falls back to Meta campaign name when the lead has no campaign ID", () => {
+    const { rows } = buildCampaignRows([lead("a", "pypl - comeback  campaign")], [], [COMEBACK], true);
+    assert.deepEqual([rows[0].name, rows[0].campaignId, rows[0].spendCents, rows[0].status], [COMEBACK.name, COMEBACK.id, 0, "active"]);
+  });
+
+  it("an unknown campaign ID stays unverified with spend unavailable", () => {
+    const { rows } = buildCampaignRows([lead("a", "Something", "pypl", ["999999999999"])], [], [COMEBACK], true);
+    assert.deepEqual([rows[0].name, rows[0].spendCents, rows[0].status], ["Something", null, "unverified"]);
+  });
+
+  it("Meta campaigns that spent but brought no leads are listed", () => {
+    const { rows } = buildCampaignRows([], [metaLine(COMEBACK.id, COMEBACK.name, 2500)], [COMEBACK], true);
+    assert.deepEqual([rows[0].leads, rows[0].spendCents, rows[0].costPerLeadCents], [0, 2500, null]);
+  });
+
+  it("maps Meta effective_status", () => {
+    assert.equal(campaignStatusFromMeta("ACTIVE"), "active");
+    assert.equal(campaignStatusFromMeta("CAMPAIGN_PAUSED"), "paused");
+    assert.equal(campaignStatusFromMeta("ARCHIVED"), "ended");
+    assert.equal(campaignStatusFromMeta("WITH_ISSUES"), "issue");
+    assert.equal(campaignStatusFromMeta("IN_PROCESS"), "in_review");
+    assert.equal(campaignStatusFromMeta("SOMETHING_NEW"), "unverified");
+    assert.equal(campaignStatusFromMeta(undefined), "unverified");
+  });
+
+  it("campaign ID candidates: utm_id, then numeric utm_campaign", () => {
+    const src = (o: Record<string, string | null>) => ({ utmSource: null, utmMedium: null, utmCampaign: null, utmContent: null, utmTerm: null, utmId: null, facebookClick: false, landingVisitorId: null, ...o });
+    assert.deepEqual(campaignIdsOf(src({ utmId: COMEBACK.id, utmCampaign: "PYPL - Comeback" })), [COMEBACK.id]);
+    assert.deepEqual(campaignIdsOf(src({ utmCampaign: OLD.id })), [OLD.id]);
+    assert.deepEqual(campaignIdsOf(src({}), { utmSource: "fb", utmMedium: "paid", utmCampaign: OLD.id }), [OLD.id]);
+    assert.deepEqual(campaignIdsOf(src({ utmCampaign: "Ad#1" })), []);
   });
 });
 

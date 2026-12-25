@@ -13,7 +13,7 @@
     "test:guide": "node --import ./scripts/ts-test-loader.mjs --test \"lib/opsGuide/**/*.test.ts\"",
     "test:db": "node --test \"supabase/tests/**/*.test.mjs\"",
     "test:notifications": "node --experimental-test-module-mocks --import ./scripts/ts-test-loader.mjs --test lib/adminNotifications.test.ts lib/ownerNotifications.test.ts lib/leadSource.test.ts lib/pypl-landing/visitorTracking.test.ts",
-    "test:analytics": "node --import ./scripts/ts-test-loader.mjs --test lib/analytics/dashboardMath.test.ts lib/leadSource.test.ts"
+    "test:analytics": "node --experimental-test-module-mocks --import ./scripts/ts-test-loader.mjs --test lib/analytics/dashboardMath.test.ts lib/leadSource.test.ts lib/adSpendCombine.test.ts lib/metaAds.test.ts lib/adSpend.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",

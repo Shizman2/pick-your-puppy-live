@@ -1,13 +1,23 @@
 import "server-only";
 import { toZonedTime } from "date-fns-tz";
+import { unstable_cache } from "next/cache";
 import { createAdminClient } from "./supabase/admin";
 import type { AdSpendEntryRow } from "./adSpendTypes";
+import { getMetaAccount, getMetaCampaigns, getMetaDailySpend, metaAdsConfig, spendToCents, type MetaError } from "./metaAds";
+import {
+  combineAdSpend,
+  isMetaTokenProblem,
+  type CombinedAdSpend,
+  type ManualSpendEntry,
+  type MetaCampaignInfo,
+  type MetaCampaignSpend,
+} from "./adSpendCombine";
 
 /** Same business-local timezone used throughout lib/analytics/queries.ts - spend_date is a plain calendar date an admin picks with a <input type="date">, with no timezone concept of its own, so it must be compared against business-LOCAL calendar days, never raw UTC. */
 const BUSINESS_TIME_ZONE = "America/New_York";
 
-function businessLocalDateString(d: Date): string {
-  const zoned = toZonedTime(d, BUSINESS_TIME_ZONE);
+function businessLocalDateString(d: Date, timeZone: string = BUSINESS_TIME_ZONE): string {
+  const zoned = toZonedTime(d, timeZone);
   const year = zoned.getFullYear();
   const month = String(zoned.getMonth() + 1).padStart(2, "0");
   const day = String(zoned.getDate()).padStart(2, "0");
@@ -15,9 +25,17 @@ function businessLocalDateString(d: Date): string {
 }
 
 /**
- * Sum of amount_cents for entries whose spend_date falls within
- * [start, end) - used by the Business Scorecard's Ad Spend card and by
- * CPL/CAC/ROAS/Profit After Ads.
+ * Total ad spend for [start, end): Meta Ads spend pulled automatically plus
+ * manual entries, without double counting - see getCombinedAdSpend. Used
+ * by the Business Scorecard's Ad Spend card and by CPL/CAC/ROAS/Profit
+ * After Ads.
+ */
+export async function getAdSpendTotal(start: Date, end: Date): Promise<number> {
+  return (await getCombinedAdSpend(start, end)).totalCents;
+}
+
+/**
+ * Manual entries whose spend_date falls within [start, end).
  *
  * `end` is frequently "right now" (e.g. a "Last 7 Days" window), not
  * midnight - so the last calendar day to include is whichever day
@@ -33,16 +51,107 @@ function businessLocalDateString(d: Date): string {
  * [start, end) timestamp comparison in this codebase, just expressed in
  * calendar-day terms for this one date-typed column.
  */
-export async function getAdSpendTotal(start: Date, end: Date): Promise<number> {
+async function getManualSpendEntries(start: Date, end: Date): Promise<ManualSpendEntry[]> {
   const admin = createAdminClient();
   const lastIncludedDay = businessLocalDateString(new Date(end.getTime() - 1));
-  const { data } = await admin
+  const { data, error } = await admin
     .from("ad_spend_entries")
-    .select("amount_cents")
+    .select("amount_cents, platform, campaign_name, spend_date")
     .gte("spend_date", businessLocalDateString(start))
     .lte("spend_date", lastIncludedDay);
+  if (error) return [];
+  return (data || []).map((r: any) => ({ amountCents: r.amount_cents, platform: r.platform, campaignName: r.campaign_name ?? null, spendDate: r.spend_date }));
+}
 
-  return (data || []).reduce((sum, row: any) => sum + row.amount_cents, 0);
+// ---- Meta Ads (read-only), cached so dashboards don't call Meta on every load ----
+// Errors are thrown (never cached) and turned into an "error" state below.
+
+const META_CACHE_SECONDS = 15 * 60;
+
+function throwMeta(error: MetaError): never {
+  throw new Error(`META_ERROR:${JSON.stringify(error)}`);
+}
+
+const cachedMetaAccountTimezone = unstable_cache(
+  async (_accountId: string): Promise<string> => {
+    const cfg = metaAdsConfig();
+    if (!cfg) throwMeta({ code: null, subcode: null, type: null, message: "not configured" });
+    const r = await getMetaAccount(cfg);
+    if (!r.ok) throwMeta(r.error);
+    return r.data.timezone_name || BUSINESS_TIME_ZONE;
+  },
+  ["meta-ads-account-timezone"],
+  { revalidate: 6 * 60 * 60 },
+);
+
+const cachedMetaCampaigns = unstable_cache(
+  async (_accountId: string): Promise<MetaCampaignInfo[]> => {
+    const cfg = metaAdsConfig();
+    if (!cfg) throwMeta({ code: null, subcode: null, type: null, message: "not configured" });
+    const r = await getMetaCampaigns(cfg);
+    if (!r.ok) throwMeta(r.error);
+    return r.data.map((c) => ({ id: c.id, name: c.name, effectiveStatus: c.effective_status }));
+  },
+  ["meta-ads-campaigns"],
+  { revalidate: META_CACHE_SECONDS },
+);
+
+/** Spend per campaign over [since, until] (account-timezone calendar days, inclusive). */
+const cachedMetaSpend = unstable_cache(
+  async (_accountId: string, since: string, until: string): Promise<MetaCampaignSpend[]> => {
+    const cfg = metaAdsConfig();
+    if (!cfg) throwMeta({ code: null, subcode: null, type: null, message: "not configured" });
+    const r = await getMetaDailySpend(cfg, since, until);
+    if (!r.ok) throwMeta(r.error);
+    const byCampaign = new Map<string, MetaCampaignSpend>();
+    for (const row of r.data) {
+      const g = byCampaign.get(row.campaign_id) || { campaignId: row.campaign_id, campaignName: row.campaign_name, amountCents: 0 };
+      g.amountCents += spendToCents(row.spend);
+      byCampaign.set(row.campaign_id, g);
+    }
+    return [...byCampaign.values()];
+  },
+  ["meta-ads-spend"],
+  { revalidate: META_CACHE_SECONDS },
+);
+
+function metaErrorOf(err: unknown): MetaError {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.startsWith("META_ERROR:")) {
+    try {
+      return JSON.parse(msg.slice("META_ERROR:".length)) as MetaError;
+    } catch {}
+  }
+  return { code: null, subcode: null, type: "unexpected", message: "Unexpected error reading Meta Ads" };
+}
+
+/**
+ * Ad spend for [start, end) from every source, with Meta's state:
+ * Meta Ads spend (automatic, by campaign, in the ad account's own time
+ * zone) + manual Ad Spend entries, where manual "Meta" entries are left
+ * out while Meta is connected so nothing is counted twice. If Meta can't
+ * be reached, manual entries (Meta ones included) are used instead and
+ * the state says why. Never throws.
+ */
+export async function getCombinedAdSpend(start: Date, end: Date): Promise<CombinedAdSpend> {
+  const cfg = metaAdsConfig();
+  const manualP = getManualSpendEntries(start, end);
+  if (!cfg) return combineAdSpend(await manualP, { state: "not_configured" });
+  try {
+    const timezone = await cachedMetaAccountTimezone(cfg.accountId);
+    const since = businessLocalDateString(start, timezone);
+    const until = businessLocalDateString(new Date(end.getTime() - 1), timezone);
+    const [spend, campaigns, manual] = await Promise.all([
+      until < since ? Promise.resolve([]) : cachedMetaSpend(cfg.accountId, since, until),
+      cachedMetaCampaigns(cfg.accountId),
+      manualP,
+    ]);
+    return combineAdSpend(manual, { state: "connected", accountTimezone: timezone, spend, campaigns });
+  } catch (err) {
+    const e = metaErrorOf(err);
+    console.error("[adSpend] Meta Ads unavailable:", e.code, e.subcode, e.type);
+    return combineAdSpend(await manualP, { state: "error", message: e.message, tokenProblem: isMetaTokenProblem(e.code) });
+  }
 }
 
 /**
@@ -63,25 +172,4 @@ export async function getRecentAdSpendEntries(limit = 20): Promise<AdSpendEntryR
 
   if (error) return [];
   return (data || []) as AdSpendEntryRow[];
-}
-
-/**
- * Entries (amount + campaign) whose spend_date falls in [start, end), with
- * the same business-local calendar-day handling as getAdSpendTotal. For the
- * Analytics Dashboard; null when the entries can't be read, so missing data
- * shows as unavailable rather than $0.
- */
-export async function getAdSpendEntriesInRange(
-  start: Date,
-  end: Date
-): Promise<{ amountCents: number; campaignName: string | null; spendDate: string }[] | null> {
-  const admin = createAdminClient();
-  const lastIncludedDay = businessLocalDateString(new Date(end.getTime() - 1));
-  const { data, error } = await admin
-    .from("ad_spend_entries")
-    .select("amount_cents, campaign_name, spend_date")
-    .gte("spend_date", businessLocalDateString(start))
-    .lte("spend_date", lastIncludedDay);
-  if (error) return null;
-  return (data || []).map((r: any) => ({ amountCents: r.amount_cents, campaignName: r.campaign_name ?? null, spendDate: r.spend_date }));
 }

@@ -36,7 +36,7 @@ async function metaGet<T>(cfg: MetaConfig, path: string, params: Record<string, 
       method: "GET",
       headers: { Authorization: `Bearer ${cfg.token}` },
       cache: "no-store",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(10000),
     });
     const body = (await res.json().catch(() => null)) as any;
     if (!res.ok || body?.error) {
@@ -70,11 +70,6 @@ async function metaGetAll<T>(cfg: MetaConfig, path: string, params: Record<strin
   }
   return { ok: true, data: out };
 }
-
-export const ACCOUNT_STATUS: Record<number, string> = {
-  1: "ACTIVE", 2: "DISABLED", 3: "UNSETTLED", 7: "PENDING_RISK_REVIEW", 8: "PENDING_SETTLEMENT",
-  9: "IN_GRACE_PERIOD", 100: "PENDING_CLOSURE", 101: "CLOSED", 201: "ANY_ACTIVE", 202: "ANY_CLOSED",
-};
 
 export type MetaAccount = { id: string; name: string; currency: string; timezone_name: string; account_status: number };
 export function getMetaAccount(cfg: MetaConfig) {

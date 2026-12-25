@@ -62,11 +62,55 @@ export function overlapsVisitorTrackingGap(start: Date, end: Date): boolean {
 }
 
 /**
- * Campaign status is only shown when verified from the ad platform. Until
- * Meta Ads is connected every campaign is "unverified" - never "active"
- * just because it brought recent leads.
+ * Campaign status is only shown when verified by Meta Ads (its
+ * effective_status). Anything not confirmed by Meta - including campaigns
+ * we only know from lead UTMs - is "unverified", never "active".
  */
-export type CampaignStatus = "unverified" | "active" | "paused";
+export type CampaignStatus = "unverified" | "active" | "paused" | "ended" | "in_review" | "issue";
+
+export function campaignStatusFromMeta(effectiveStatus: string | null | undefined): CampaignStatus {
+  switch ((effectiveStatus || "").toUpperCase()) {
+    case "ACTIVE":
+      return "active";
+    case "PAUSED":
+    case "CAMPAIGN_PAUSED":
+    case "ADSET_PAUSED":
+      return "paused";
+    case "ARCHIVED":
+    case "DELETED":
+      return "ended";
+    case "IN_PROCESS":
+    case "PENDING_REVIEW":
+    case "PREAPPROVED":
+      return "in_review";
+    case "WITH_ISSUES":
+    case "DISAPPROVED":
+    case "PENDING_BILLING_INFO":
+      return "issue";
+    default:
+      return "unverified";
+  }
+}
+
+export const CAMPAIGN_STATUS_LABEL: Record<CampaignStatus, string> = {
+  unverified: "Not verified",
+  active: "Active",
+  paused: "Paused",
+  ended: "Ended",
+  in_review: "In review",
+  issue: "Needs attention",
+};
+
+/** Meta campaign IDs are long numbers; older ads put the ID in utm_campaign itself. */
+export function looksLikeCampaignId(v: string | null | undefined): v is string {
+  return !!v && /^\d{6,25}$/.test(v.trim());
+}
+
+/** Candidate Meta campaign IDs for a lead: utm_id first, then a numeric utm_campaign (form page, then landing visit). */
+export function campaignIdsOf(source: LeadSource | null, landing: LandingTouch = null): string[] {
+  const ids = [source?.utmId, source?.utmCampaign, landing?.utmCampaign].filter(looksLikeCampaignId).map((v) => v.trim());
+  return Array.from(new Set(ids));
+}
 
 /** Bar width in percent of the largest value; a non-zero value always shows a sliver. */
 export function barPercent(value: number, max: number): number {
@@ -88,62 +132,90 @@ export function formatMoney(cents: number): string {
 
 export type CampaignRow = {
   name: string;
-  /** null = no spend recorded for this campaign (shown as unavailable). */
+  /** Meta campaign ID when the row is matched to a Meta campaign. */
+  campaignId: string | null;
+  /** null = no spend known for this campaign (shown as unavailable). */
   spendCents: number | null;
   leads: number;
   registrations: number;
   costPerLeadCents: number | null;
+  costPerRegistrationCents: number | null;
   status: CampaignStatus;
 };
 
-export type AttributedLead = { contactId: string; inquiryType: string; createdAt: string; campaign: string | null };
-export type SpendEntry = { amountCents: number; campaignName: string | null; spendDate: string };
+export type AttributedLead = { contactId: string; inquiryType: string; createdAt: string; campaign: string | null; campaignIds?: string[] };
+export type CampaignSpendLine = { source: "meta" | "manual"; campaignId: string | null; campaignName: string | null; amountCents: number };
+export type KnownCampaign = { id: string; name: string; effectiveStatus: string };
 
 /**
- * Campaign Performance rows: every campaign that brought an ad-attributable
- * lead or has spend recorded under its name. Leads = distinct contacts;
- * spend only from entries tagged with that campaign. Spend recorded without
- * a campaign is returned separately (shown as "Unassigned spend").
- * verifiedStatus = statuses confirmed by the ad platform, by campaignKey();
- * anything else is "unverified".
+ * Campaign Performance rows. Matching, in order:
+ *   1. campaign ID - the lead's utm_id (or a numeric utm_campaign) equals a Meta campaign ID;
+ *   2. campaign name - the lead's utm_campaign equals a Meta campaign's name (case/spacing ignored);
+ *   3. otherwise the lead's own utm_campaign text, unverified.
+ * Spend: Meta spend lines by campaign ID; manual lines by campaign name;
+ * manual lines without a campaign are returned as unassignedSpendCents.
+ * When Meta is connected (metaConnected), a Meta campaign with no spend in
+ * the period really spent $0, so it shows $0 rather than "unavailable".
+ * Leads = distinct contacts; registrations = Live Showcase registrations.
  */
 export function buildCampaignRows(
   leads: AttributedLead[],
-  spend: SpendEntry[],
-  verifiedStatus: ReadonlyMap<string, CampaignStatus> = new Map(),
+  spend: CampaignSpendLine[],
+  metaCampaigns: KnownCampaign[] = [],
+  metaConnected = false,
 ): { rows: CampaignRow[]; unassignedSpendCents: number } {
-  const groups = new Map<string, { key: string; name: string; contacts: Set<string>; registrations: number; spend: number | null }>();
-  const group = (name: string) => {
-    const key = campaignKey(name);
+  const byId = new Map(metaCampaigns.map((c) => [c.id, c]));
+  const byName = new Map<string, KnownCampaign>();
+  for (const c of metaCampaigns) if (!byName.has(campaignKey(c.name))) byName.set(campaignKey(c.name), c);
+
+  type Group = { campaignId: string | null; name: string; contacts: Set<string>; registrations: number; spend: number | null };
+  const groups = new Map<string, Group>();
+  const groupFor = (ids: string[], name: string | null): Group | null => {
+    let meta: KnownCampaign | undefined;
+    for (const id of ids) if ((meta = byId.get(id))) break;
+    if (!meta && name) meta = byName.get(campaignKey(name));
+    const key = meta ? `id:${meta.id}` : name ? `name:${campaignKey(name)}` : ids[0] ? `id:${ids[0]}` : null;
+    if (!key) return null;
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { key, name: name.trim(), contacts: new Set(), registrations: 0, spend: null }));
+    if (!g) {
+      g = {
+        campaignId: meta?.id ?? (key.startsWith("id:") ? ids[0] : null),
+        name: meta?.name ?? (name?.trim() || `Campaign ${ids[0]}`),
+        contacts: new Set(),
+        registrations: 0,
+        spend: meta && metaConnected ? 0 : null,
+      };
+      groups.set(key, g);
+    }
     return g;
   };
 
   for (const l of leads) {
-    if (!l.campaign) continue;
-    const g = group(l.campaign);
+    const g = groupFor(l.campaignIds || [], l.campaign);
+    if (!g) continue;
     g.contacts.add(l.contactId);
     if (l.inquiryType === "pypl") g.registrations++;
   }
   let unassigned = 0;
   for (const s of spend) {
-    if (!s.campaignName || !s.campaignName.trim()) {
+    const g = groupFor(s.campaignId ? [s.campaignId] : [], s.campaignName);
+    if (!g) {
       unassigned += s.amountCents;
       continue;
     }
-    const g = group(s.campaignName);
     g.spend = (g.spend ?? 0) + s.amountCents;
   }
 
   const rows = [...groups.values()]
     .map((g) => ({
       name: g.name,
+      campaignId: g.campaignId,
       spendCents: g.spend,
       leads: g.contacts.size,
       registrations: g.registrations,
       costPerLeadCents: costPer(g.spend, g.contacts.size),
-      status: verifiedStatus.get(g.key) ?? ("unverified" as const),
+      costPerRegistrationCents: costPer(g.spend, g.registrations),
+      status: g.campaignId && byId.has(g.campaignId) ? campaignStatusFromMeta(byId.get(g.campaignId)!.effectiveStatus) : ("unverified" as const),
     }))
     .sort((a, b) => b.leads - a.leads || (b.spendCents ?? 0) - (a.spendCents ?? 0) || a.name.localeCompare(b.name));
   return { rows, unassignedSpendCents: unassigned };

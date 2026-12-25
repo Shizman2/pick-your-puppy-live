@@ -13,6 +13,8 @@ export type LeadSource = {
   utmCampaign: string | null;
   utmContent: string | null;
   utmTerm: string | null;
+  /** utm_id - on Meta ads this is the campaign ID ({{campaign.id}}). */
+  utmId: string | null;
   /** fbclid present: arrived from a Facebook/Instagram click (ad or post). */
   facebookClick: boolean;
   /** Landing visitor id (pp_lv), excluding ?pp_test=1 test ids. */
@@ -39,11 +41,12 @@ export function parseLeadSource(sourceUrl: unknown): LeadSource | null {
     utmCampaign: clean(params.get("utm_campaign")),
     utmContent: clean(params.get("utm_content")),
     utmTerm: clean(params.get("utm_term")),
+    utmId: clean(params.get("utm_id"), 40),
     facebookClick: !!clean(params.get("fbclid")),
     landingVisitorId: lv && !lv.startsWith("test_") ? lv : null,
   };
   const hasAny =
-    source.utmSource || source.utmMedium || source.utmCampaign || source.utmContent || source.utmTerm || source.facebookClick || source.landingVisitorId;
+    source.utmSource || source.utmMedium || source.utmCampaign || source.utmContent || source.utmTerm || source.utmId || source.facebookClick || source.landingVisitorId;
   return hasAny ? source : null;
 }
 

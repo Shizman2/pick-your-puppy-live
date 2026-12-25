@@ -9,7 +9,7 @@ import { leadSourceLabel, parseLeadSource } from "./leadSource";
 describe("parseLeadSource", () => {
   it("reads UTMs, fbclid and the landing visitor id from a registration address", () => {
     const s = parseLeadSource(
-      "https://thepuppyplugs.com/inquire?type=pypl&utm_source=facebook&utm_medium=paid&utm_campaign=pypl-jan&utm_content=video1&utm_term=dogs&fbclid=IwAR123&pp_lv=d0a95533-a9d8-4383-b464-75914aac7df4",
+      "https://thepuppyplugs.com/inquire?type=pypl&utm_source=facebook&utm_medium=paid&utm_campaign=pypl-jan&utm_content=video1&utm_term=dogs&utm_id=120253179928730660&fbclid=IwAR123&pp_lv=d0a95533-a9d8-4383-b464-75914aac7df4",
     );
     assert.deepEqual(s, {
       utmSource: "facebook",
@@ -17,6 +17,7 @@ describe("parseLeadSource", () => {
       utmCampaign: "pypl-jan",
       utmContent: "video1",
       utmTerm: "dogs",
+      utmId: "120253179928730660",
       facebookClick: true,
       landingVisitorId: "d0a95533-a9d8-4383-b464-75914aac7df4",
     });
