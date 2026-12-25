@@ -4,7 +4,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { barPercent, buildCampaignRows, campaignIdsOf, campaignKey, campaignOf, campaignStatusFromMeta, costPer, formatMoney, isAdAttributed, overlapsVisitorTrackingGap, summarizeSoldPuppies } from "./dashboardMath";
+import { barPercent, buildCampaignRows, campaignIdsOf, campaignKey, campaignOf, campaignStatusFromMeta, costPer, formatMoney, isAdAttributed, overlapsVisitorTrackingGap } from "./dashboardMath";
 import { parseLeadSource } from "../leadSource";
 
 const src = (q: string) => parseLeadSource(`https://thepuppyplugs.com/inquire?type=pypl&${q}`);
@@ -146,34 +146,6 @@ describe("campaign rows", () => {
   });
 });
 
-describe("sales revenue (recorded sale prices of puppies marked sold)", () => {
-  it("uses the sale record's price, else the puppy's recorded sale price; never list price", () => {
-    const r = summarizeSoldPuppies(
-      [
-        { id: "p1", salePriceCents: null },
-        { id: "p2", salePriceCents: 95000 },
-        { id: "p3", salePriceCents: null },
-      ],
-      [
-        { puppyId: "p1", salePriceCents: 100000, status: "refunded", createdAt: "2026-12-01T00:00:00Z" },
-        { puppyId: "p1", salePriceCents: 120000, status: "active", createdAt: "2026-11-01T00:00:00Z" },
-        { puppyId: "p3", salePriceCents: 50000, status: "cancelled", createdAt: "2026-12-01T00:00:00Z" },
-      ],
-    );
-    assert.deepEqual(r, { revenueCents: 120000 + 95000, puppiesSold: 3, unpriced: 1 });
-  });
-  it("puppies sold with no recorded price count as sold, add nothing", () => {
-    assert.deepEqual(summarizeSoldPuppies([{ id: "a", salePriceCents: null }], []), { revenueCents: 0, puppiesSold: 1, unpriced: 1 });
-    assert.deepEqual(summarizeSoldPuppies([], []), { revenueCents: 0, puppiesSold: 0, unpriced: 0 });
-  });
-  it("between two sale records of the same status, the newest wins", () => {
-    const r = summarizeSoldPuppies([{ id: "a", salePriceCents: null }], [
-      { puppyId: "a", salePriceCents: 100, status: "active", createdAt: "2026-12-01T00:00:00Z" },
-      { puppyId: "a", salePriceCents: 200, status: "active", createdAt: "2026-12-02T00:00:00.000+00:00" },
-    ]);
-    assert.equal(r.revenueCents, 200);
-  });
-});
 
 describe("incomplete visitor tracking", () => {
   const d = (s: string) => new Date(s);

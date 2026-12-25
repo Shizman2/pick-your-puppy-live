@@ -1,15 +1,14 @@
 import "server-only";
 import { createAdminClient } from "./supabase/admin";
 import {
-  computeComparison,
   countNewContacts,
   countLandingVisitors,
   getFunnelDataForRange,
-  type MetricComparison,
 } from "./analytics/queries";
 import { getAdSpendTotal, getCombinedAdSpend } from "./adSpend";
 import { metaErrorDetail, metaSpendNote } from "./adSpendCombine";
 import type { SalesGoalRow } from "./goalTypes";
+import { REPORTING_START, SINCE_REPORTING_START_LABEL, clampToReportingStart, startsBeforeReporting } from "./reportingPeriod";
 
 export interface PeriodFinancials {
   /** Cash actually received in [start, end) - payments.paid_at. Intentionally independent of Gross Profit below - see the doc comment there. */
@@ -164,11 +163,11 @@ export async function getPeriodFinancials(start: Date, end: Date): Promise<Perio
 }
 
 export interface ScorecardMetrics {
-  puppiesSold: MetricComparison;
-  revenueCents: MetricComparison;
-  grossProfitCents: MetricComparison;
-  leads: MetricComparison;
-  adSpendCents: MetricComparison;
+  puppiesSold: number;
+  revenueCents: number;
+  grossProfitCents: number;
+  leads: number;
+  adSpendCents: number;
   /** Meta Ads connection state behind adSpendCents, and a short note to show with it (null = nothing to say). */
   adSpendMetaState: "connected" | "not_configured" | "error";
   adSpendNote: string | null;
@@ -176,33 +175,26 @@ export interface ScorecardMetrics {
 }
 
 /**
- * The 5 top metric cards on the Business Scorecard, each compared against
- * the immediately preceding period of equal length (same pattern as the
- * Analytics page's own getTopMetrics - see lib/analytics/queries.ts).
+ * The 5 top metric cards on the Business Scorecard for [start, end).
+ * Comeback reporting: no previous-period comparison (and so no historical
+ * queries) - see lib/reportingPeriod.ts.
  */
 export async function getScorecardMetrics(start: Date, end: Date): Promise<ScorecardMetrics> {
-  const spanMs = end.getTime() - start.getTime();
-  const prevEnd = new Date(start.getTime());
-  const prevStart = new Date(prevEnd.getTime() - spanMs);
-
-  const [current, previous, leadsNow, leadsPrev, adSpendNow, adSpendPrev] = await Promise.all([
+  const [current, leads, adSpend] = await Promise.all([
     getPeriodFinancials(start, end),
-    getPeriodFinancials(prevStart, prevEnd),
     countNewContacts(start, end),
-    countNewContacts(prevStart, prevEnd),
     getCombinedAdSpend(start, end),
-    getAdSpendTotal(prevStart, prevEnd),
   ]);
 
   return {
-    puppiesSold: computeComparison(current.puppiesSold, previous.puppiesSold),
-    revenueCents: computeComparison(current.revenueCents, previous.revenueCents),
-    grossProfitCents: computeComparison(current.grossProfitCents, previous.grossProfitCents),
-    leads: computeComparison(leadsNow, leadsPrev),
-    adSpendCents: computeComparison(adSpendNow.totalCents, adSpendPrev),
-    adSpendMetaState: adSpendNow.meta.state,
-    adSpendNote: metaSpendNote(adSpendNow.meta),
-    adSpendErrorDetail: metaErrorDetail(adSpendNow.meta),
+    puppiesSold: current.puppiesSold,
+    revenueCents: current.revenueCents,
+    grossProfitCents: current.grossProfitCents,
+    leads,
+    adSpendCents: adSpend.totalCents,
+    adSpendMetaState: adSpend.meta.state,
+    adSpendNote: metaSpendNote(adSpend.meta),
+    adSpendErrorDetail: metaErrorDetail(adSpend.meta),
   };
 }
 
@@ -255,7 +247,8 @@ export async function getMarketingPerformance(start: Date, end: Date): Promise<M
   return { funnel, costPerLeadCents, costPerSaleCents, roas, leadToSaleRate, profitAfterAdsCents };
 }
 
-export type DashboardPeriodKey = "goal" | "7d" | "30d" | "90d";
+/** "comeback" = since the reporting start (Dec 24, 2026) - the default view. */
+export type DashboardPeriodKey = "comeback" | "goal" | "7d" | "30d" | "90d";
 
 export interface ResolvedDashboardPeriod {
   start: Date;
@@ -276,13 +269,21 @@ function formatShortDate(d: Date): string {
 export function resolveDashboardPeriod(key: DashboardPeriodKey, activeGoal: SalesGoalRow | null): ResolvedDashboardPeriod {
   const now = new Date();
 
+  if (key === "comeback") {
+    return { start: new Date(REPORTING_START.getTime()), end: now, label: SINCE_REPORTING_START_LABEL };
+  }
+
+  // Every other period starts no earlier than Dec 24, 2026 (comeback
+  // reporting, lib/reportingPeriod.ts); a shortened one says so.
   if (key === "goal" && activeGoal) {
-    const start = new Date(`${activeGoal.start_date}T00:00:00`);
+    const requested = new Date(`${activeGoal.start_date}T00:00:00`);
+    const start = clampToReportingStart(requested);
     const end = activeGoal.end_date ? new Date(`${activeGoal.end_date}T23:59:59`) : now;
     return { start, end, label: `${formatShortDate(start)} – ${formatShortDate(end)}` };
   }
 
   const days = key === "7d" ? 7 : key === "90d" ? 90 : 30;
-  const start = new Date(now.getTime() - days * 86400000);
-  return { start, end: now, label: `Last ${days} Days` };
+  const requested = new Date(now.getTime() - days * 86400000);
+  const start = clampToReportingStart(requested);
+  return { start, end: now, label: startsBeforeReporting(requested) ? `Last ${days} Days (from Dec 24, 2026)` : `Last ${days} Days` };
 }

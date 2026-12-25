@@ -35,28 +35,13 @@ import "../../../components/admin/dashboard/dashboard.css";
 export const dynamic = "force-dynamic";
 
 function parsePeriod(value: string | undefined): DashboardPeriodKey {
-  if (value === "goal" || value === "7d" || value === "30d" || value === "90d") return value;
-  return "goal";
+  if (value === "comeback" || value === "goal" || value === "7d" || value === "30d" || value === "90d") return value;
+  return "comeback"; // default: comeback reporting since Dec 24, 2026 (lib/reportingPeriod.ts)
 }
 
 /** Gross profit/ad-spend change can run either direction - formatPriceFromCents alone renders a negative as "$-500" instead of "-$500". */
 function formatSignedPriceFromCents(cents: number): string {
   return cents < 0 ? `-${formatPriceFromCents(-cents)}` : formatPriceFromCents(cents);
-}
-
-function ComparisonLine({ percentChange }: { percentChange: number | null }) {
-  if (percentChange === null) {
-    return <div className="dash2-stat-compare flat">No prior-period data</div>;
-  }
-  if (percentChange === 0) {
-    return <div className="dash2-stat-compare flat">No change vs previous period</div>;
-  }
-  const up = percentChange > 0;
-  return (
-    <div className={`dash2-stat-compare ${up ? "up" : "down"}`}>
-      {up ? "↑" : "↓"} {Math.abs(Math.round(percentChange))}% vs previous period
-    </div>
-  );
 }
 
 export default async function DashboardPage({ searchParams }: { searchParams: { period?: string } }) {
@@ -131,39 +116,34 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
             <div className="dash2-stat-row">
               <div className="dash2-stat-card">
                 <div className="dash2-stat-label">🐾 Puppies Sold</div>
-                <div className="dash2-stat-value">{scorecard.puppiesSold.value}</div>
-                <div className="dash2-stat-sub">This period</div>
-                <ComparisonLine percentChange={scorecard.puppiesSold.percentChange} />
+                <div className="dash2-stat-value">{scorecard.puppiesSold}</div>
+                <div className="dash2-stat-sub">{periodLabel}</div>
               </div>
               <div className="dash2-stat-card">
                 <div className="dash2-stat-label">💰 Total Revenue</div>
-                <div className="dash2-stat-value">{formatPriceFromCents(scorecard.revenueCents.value)}</div>
-                <div className="dash2-stat-sub">This period</div>
-                <ComparisonLine percentChange={scorecard.revenueCents.percentChange} />
+                <div className="dash2-stat-value">{formatPriceFromCents(scorecard.revenueCents)}</div>
+                <div className="dash2-stat-sub">{periodLabel}</div>
               </div>
               <div className="dash2-stat-card">
                 <div className="dash2-stat-label">📊 Gross Profit</div>
-                <div className="dash2-stat-value">{formatSignedPriceFromCents(scorecard.grossProfitCents.value)}</div>
-                <div className="dash2-stat-sub">This period</div>
-                <ComparisonLine percentChange={scorecard.grossProfitCents.percentChange} />
+                <div className="dash2-stat-value">{formatSignedPriceFromCents(scorecard.grossProfitCents)}</div>
+                <div className="dash2-stat-sub">{periodLabel}</div>
               </div>
               <div className="dash2-stat-card">
                 <div className="dash2-stat-label">🧲 Leads</div>
-                <div className="dash2-stat-value">{scorecard.leads.value}</div>
-                <div className="dash2-stat-sub">This period</div>
-                <ComparisonLine percentChange={scorecard.leads.percentChange} />
+                <div className="dash2-stat-value">{scorecard.leads}</div>
+                <div className="dash2-stat-sub">{periodLabel}</div>
               </div>
               <div className="dash2-stat-card">
                 <div className="dash2-stat-label">📣 Ad Spend</div>
-                <div className="dash2-stat-value">{formatPriceFromCents(scorecard.adSpendCents.value)}</div>
-                <div className="dash2-stat-sub">This period</div>
+                <div className="dash2-stat-value">{formatPriceFromCents(scorecard.adSpendCents)}</div>
+                <div className="dash2-stat-sub">{periodLabel}</div>
                 {scorecard.adSpendNote && <div className="dash2-stat-sub">{scorecard.adSpendNote}</div>}
                 {scorecard.adSpendErrorDetail && (
                   <div className="dash2-stat-sub" style={{ fontSize: 11, wordBreak: "break-word" }}>
                     {scorecard.adSpendErrorDetail}
                   </div>
                 )}
-                <ComparisonLine percentChange={scorecard.adSpendCents.percentChange} />
               </div>
             </div>
 

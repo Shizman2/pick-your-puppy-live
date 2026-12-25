@@ -1,13 +1,17 @@
 import "server-only";
 import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import { createAdminClient } from "../supabase/admin";
+import { REPORTING_START, clampToReportingStart, startsBeforeReporting } from "../reportingPeriod";
 import { ONLINE_NOW_WINDOW_SECONDS, LANDING_TEST_ID_PREFIX, type CtaKey, type TrafficSource } from "./constants";
 
-export type DateRangeKey = "today" | "7d" | "30d";
+/** "comeback" = since the reporting start (Dec 24, 2026) - the default view. */
+export type DateRangeKey = "comeback" | "today" | "7d" | "30d";
 
 export interface DateWindow {
   start: Date;
   end: Date;
+  /** The range reached back before Dec 24, 2026 and was shortened to start there. */
+  shortened: boolean;
   prevStart: Date;
   prevEnd: Date;
 }
@@ -54,20 +58,23 @@ export function getDateWindow(range: DateRangeKey): DateWindow {
   const startOfToday = startOfTodayInBusinessTimeZone(now);
 
   let start: Date;
-  if (range === "today") {
+  if (range === "comeback") {
+    start = new Date(REPORTING_START.getTime());
+  } else if (range === "today") {
     start = startOfToday;
   } else if (range === "7d") {
     start = new Date(startOfToday.getTime() - 6 * 24 * 60 * 60 * 1000);
   } else {
     start = new Date(startOfToday.getTime() - 29 * 24 * 60 * 60 * 1000);
   }
+  // Comeback reporting: nothing before Dec 24, 2026 (lib/reportingPeriod.ts),
+  // and no previous-period comparison - the comparison window is empty, so
+  // no historical data is ever queried for it.
+  const shortened = range !== "comeback" && startsBeforeReporting(start);
+  start = clampToReportingStart(start);
 
   const end = now;
-  const spanMs = end.getTime() - start.getTime();
-  const prevEnd = new Date(start.getTime());
-  const prevStart = new Date(prevEnd.getTime() - spanMs);
-
-  return { start, end, prevStart, prevEnd };
+  return { start, end, shortened, prevStart: start, prevEnd: start };
 }
 
 export interface MetricComparison {

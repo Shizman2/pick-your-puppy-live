@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { CalendarIcon, ChevronDownIcon } from "../analytics/icons";
 import type { DashboardPeriodKey } from "../../../lib/businessScorecard";
+import { SINCE_REPORTING_START_LABEL } from "../../../lib/reportingPeriod";
 
 const OPTIONS: { key: DashboardPeriodKey; label: string }[] = [
+  { key: "comeback", label: SINCE_REPORTING_START_LABEL },
   { key: "goal", label: "Active Goal Period" },
   { key: "7d", label: "Last 7 Days" },
   { key: "30d", label: "Last 30 Days" },

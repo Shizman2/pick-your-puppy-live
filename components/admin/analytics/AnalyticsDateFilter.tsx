@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { CalendarIcon, ChevronDownIcon } from "./icons";
 import type { DateRangeKey } from "../../../lib/analytics/queries";
+import { SINCE_REPORTING_START_LABEL } from "../../../lib/reportingPeriod";
 
 const OPTIONS: { key: DateRangeKey; label: string }[] = [
+  { key: "comeback", label: SINCE_REPORTING_START_LABEL },
   { key: "today", label: "Today" },
   { key: "7d", label: "Last 7 Days" },
   { key: "30d", label: "Last 30 Days" },
@@ -25,7 +27,7 @@ export default function AnalyticsDateFilter({ current }: { current: DateRangeKey
     return () => document.removeEventListener("click", handleClick);
   }, []);
 
-  const currentLabel = OPTIONS.find((o) => o.key === current)?.label || "Last 7 Days";
+  const currentLabel = OPTIONS.find((o) => o.key === current)?.label || SINCE_REPORTING_START_LABEL;
 
   return (
     <div className="analytics-date-filter" ref={wrapRef}>

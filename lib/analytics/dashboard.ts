@@ -3,6 +3,7 @@ import { createAdminClient } from "../supabase/admin";
 import { getDateWindow, countLandingVisitors, countNewContacts, type DateRangeKey } from "./queries";
 import { LANDING_TEST_ID_PREFIX } from "./constants";
 import { getCombinedAdSpend } from "../adSpend";
+import { getPeriodFinancials } from "../businessScorecard";
 import { metaErrorDetail, metaSpendNote } from "../adSpendCombine";
 import { parseLeadSource } from "../leadSource";
 import {
@@ -12,7 +13,6 @@ import {
   overlapsVisitorTrackingGap,
   costPer,
   isAdAttributed,
-  summarizeSoldPuppies,
   type AttributedLead,
   type CampaignRow,
   type LandingTouch,
@@ -24,8 +24,10 @@ import {
  *                     (lib/adSpend.ts getCombinedAdSpend); null = unknown (no data), never $0
  *   New Leads         new contacts created in the period (same definition as the Business Dashboard)
  *   Registrations     Pick Your Puppy Live registrations (inquiries, type pypl)
- *   Sales Revenue     recorded sale prices of puppies marked sold in the period (NOT payments
- *                     collected, never list prices) - see summarizeSoldPuppies
+ *   Sales Revenue     sale prices of recorded sales in the period (a sale record, not just a
+ *                     puppy marked sold; NOT payments collected, never list prices) - the
+ *                     Business Dashboard's qualifying sales (getPeriodFinancials)
+ * Every period starts no earlier than Dec 24, 2026 (lib/reportingPeriod.ts).
  *   Funnel            landing-page visitors -> registrations -> attended (not tracked yet) -> registrants who bought
  *   Lead Sources      form submissions by type, plus PUPPY text leads
  *   Campaigns         ad-attributable leads matched to Meta campaigns by campaign ID (utm_id), then
@@ -49,8 +51,6 @@ export type AnalyticsDashboard = {
   costPerRegistrationCents: number | null;
   salesRevenueCents: number;
   puppiesSold: number;
-  /** Puppies marked sold in the period with no recorded sale price. */
-  soldWithoutPrice: number;
   funnel: { visitors: number; registered: number; attended: number | null; purchased: number };
   /** The period overlaps the time landing-page visitor tracking was off: visitor counts are incomplete. */
   visitorsIncomplete: boolean;
@@ -76,7 +76,7 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
   const admin = createAdminClient();
   const { start, end } = getDateWindow(range);
 
-  const [inquiriesRes, newContactsRes, newLeads, visitors, adSpend, soldRes, keywordRes] = await Promise.all([
+  const [inquiriesRes, newContactsRes, newLeads, visitors, adSpend, financials, keywordRes] = await Promise.all([
     admin
       .from("inquiries")
       .select("id, contact_id, inquiry_type, created_at, source_url, form_data")
@@ -87,12 +87,9 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
     countNewContacts(start, end),
     countLandingVisitors(start, end),
     getCombinedAdSpend(start, end),
-    admin
-      .from("puppies")
-      .select("id, sale_price_cents")
-      .eq("status", "sold")
-      .gte("sold_at", start.toISOString())
-      .lt("sold_at", end.toISOString()),
+    // Recorded sales only (a sale record, not just a puppy marked sold) - the
+    // same qualifying sales as the Business Dashboard.
+    getPeriodFinancials(start, end),
     admin
       .from("roezan_keyword_events")
       .select("id", { count: "exact", head: true })
@@ -156,16 +153,6 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
     purchased = buyers.size;
   }
 
-  const soldPuppies = (soldRes.data || []).map((p: any) => ({ id: p.id as string, salePriceCents: p.sale_price_cents as number | null }));
-  let saleRecords: { puppyId: string; salePriceCents: number | null; status: string; createdAt: string }[] = [];
-  if (soldPuppies.length) {
-    const { data } = await admin
-      .from("sales")
-      .select("puppy_id, sale_price_cents, status, created_at")
-      .in("puppy_id", soldPuppies.map((p) => p.id));
-    saleRecords = (data || []).map((r: any) => ({ puppyId: r.puppy_id, salePriceCents: r.sale_price_cents, status: r.status, createdAt: r.created_at }));
-  }
-  const sold = summarizeSoldPuppies(soldPuppies, saleRecords);
 
   const byType = new Map<string, number>();
   for (const q of inquiries) byType.set(q.inquiry_type, (byType.get(q.inquiry_type) || 0) + 1);
@@ -193,9 +180,8 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
     registrations: registrationsRows.length,
     adRegistrations,
     costPerRegistrationCents: costPer(adSpendCents, adRegistrations),
-    salesRevenueCents: sold.revenueCents,
-    puppiesSold: sold.puppiesSold,
-    soldWithoutPrice: sold.unpriced,
+    salesRevenueCents: financials.totalSalePriceCents,
+    puppiesSold: financials.puppiesSold,
     funnel: { visitors, registered: registrationsRows.length, attended: null, purchased },
     visitorsIncomplete: overlapsVisitorTrackingGap(start, end),
     leadSources,

@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "./supabase/admin";
 import type { SalesGoalRow, GoalProgress } from "./goalTypes";
 import { getPeriodFinancials } from "./businessScorecard";
+import { clampToReportingStart } from "./reportingPeriod";
 
 export async function getActiveGoal(): Promise<SalesGoalRow | null> {
   const admin = createAdminClient();
@@ -18,13 +19,14 @@ export async function getActiveGoal(): Promise<SalesGoalRow | null> {
 }
 
 /**
- * A puppy counts toward the goal on the date it became sold
- * (puppies.sold_at) - inventory status is the source of truth for
- * "when did this sell", deliberately independent of payments/revenue.
- * A puppy marked sold today counts today even if it's not paid off
- * yet; a puppy that's fully paid but never marked sold does not count
- * until its status is updated. This is real, derived data - never a
- * fabricated or manually-entered count.
+ * Goal progress counts recorded sales only (a sale record on a puppy
+ * marked sold - the Business Dashboard's qualifying sales,
+ * getPeriodFinancials), never a puppy merely marked sold.
+ *
+ * Comeback reporting (lib/reportingPeriod.ts): progress is counted from
+ * Dec 24, 2026 or the goal's own start, whichever is later - nothing
+ * before Dec 24 counts toward any goal, and pace is worked out over that
+ * same shortened period. The goal's saved dates are not changed.
  *
  * Every figure here is recomputed fresh from the goal's saved target
  * and date range - editing the goal (see updateGoal/startNewGoal in
@@ -32,30 +34,22 @@ export async function getActiveGoal(): Promise<SalesGoalRow | null> {
  * any code change.
  */
 export async function getGoalProgress(goal: SalesGoalRow): Promise<GoalProgress> {
-  const admin = createAdminClient();
-  const startDate = new Date(`${goal.start_date}T00:00:00`);
+  const goalStart = new Date(`${goal.start_date}T00:00:00`);
   // end_date is authoritative when the goal has one; only a goal saved
   // before this field existed falls back to the old duration-based math.
   const endDate = goal.end_date
     ? new Date(`${goal.end_date}T23:59:59`)
-    : new Date(startDate.getTime() + goal.duration_weeks * 7 * 86400000);
+    : new Date(goalStart.getTime() + goal.duration_weeks * 7 * 86400000);
+  const startDate = clampToReportingStart(goalStart);
   const now = new Date();
   const oneWeekAgo = new Date(now.getTime() - 7 * 86400000);
 
-  const { data: soldPuppies } = await admin
-    .from("puppies")
-    .select("id, sold_at")
-    .eq("status", "sold")
-    .not("sold_at", "is", null)
-    .gte("sold_at", startDate.toISOString())
-    .lte("sold_at", endDate.toISOString());
-
-  let soldInPeriod = 0;
-  let soldThisWeek = 0;
-  for (const p of soldPuppies || []) {
-    soldInPeriod += 1;
-    if (new Date(p.sold_at as string) >= oneWeekAgo) soldThisWeek += 1;
-  }
+  const [financials, lastWeek] = await Promise.all([
+    getPeriodFinancials(startDate, endDate),
+    getPeriodFinancials(clampToReportingStart(oneWeekAgo > startDate ? oneWeekAgo : startDate), now),
+  ]);
+  const soldInPeriod = financials.puppiesSold;
+  const soldThisWeek = lastWeek.puppiesSold;
 
   const totalDays = Math.max(1, (endDate.getTime() - startDate.getTime()) / 86400000);
   const daysElapsed = Math.min(totalDays, Math.max(0, (now.getTime() - startDate.getTime()) / 86400000));
@@ -69,8 +63,6 @@ export async function getGoalProgress(goal: SalesGoalRow): Promise<GoalProgress>
   const onPace = soldInPeriod >= expectedByNow * 0.9;
 
   const percentComplete = goal.target_count > 0 ? Math.min(100, Math.round((soldInPeriod / goal.target_count) * 100)) : 0;
-
-  const financials = await getPeriodFinancials(startDate, endDate);
 
   const revenuePercentComplete =
     goal.revenue_goal_cents && goal.revenue_goal_cents > 0

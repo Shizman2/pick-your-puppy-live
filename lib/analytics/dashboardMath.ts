@@ -7,8 +7,8 @@
  *    registration = ad spend / ad-attributable registrations.
  *  - No ad spend recorded for the period = "unavailable" (null), never $0,
  *    and never a cost computed from it.
- *  - Sales revenue = recorded sale prices of puppies marked sold (not
- *    payments collected) - computed in lib/businessScorecard.ts.
+ *  - Sales revenue = sale prices of recorded sales (not payments
+ *    collected) - lib/businessScorecard.ts getPeriodFinancials.
  */
 import type { LeadSource } from "../leadSource";
 
@@ -221,39 +221,3 @@ export function buildCampaignRows(
   return { rows, unassignedSpendCents: unassigned };
 }
 
-export type SoldPuppy = { id: string; salePriceCents: number | null };
-export type SaleRecord = { puppyId: string; salePriceCents: number | null; status: string; createdAt: string };
-
-/**
- * Sales revenue = recorded sale prices of puppies marked sold in the period:
- * the puppy's sale record (active wins over refunded, then the newest;
- * cancelled never counts), otherwise the sale price saved on the puppy.
- * Never the list price, never payments collected. Puppies sold with no
- * recorded price are counted as sold but add nothing to revenue.
- */
-export function summarizeSoldPuppies(puppies: SoldPuppy[], sales: SaleRecord[]): {
-  revenueCents: number;
-  puppiesSold: number;
-  unpriced: number;
-} {
-  const best = new Map<string, SaleRecord>();
-  for (const s of sales) {
-    if (s.status !== "active" && s.status !== "refunded") continue;
-    const cur = best.get(s.puppyId);
-    if (
-      !cur ||
-      (cur.status !== "active" && s.status === "active") ||
-      (cur.status === s.status && Date.parse(s.createdAt) > Date.parse(cur.createdAt))
-    ) {
-      best.set(s.puppyId, s);
-    }
-  }
-  let revenueCents = 0;
-  let unpriced = 0;
-  for (const p of puppies) {
-    const price = best.get(p.id)?.salePriceCents ?? p.salePriceCents;
-    if (typeof price === "number" && price > 0) revenueCents += price;
-    else unpriced++;
-  }
-  return { revenueCents, puppiesSold: puppies.length, unpriced };
-}

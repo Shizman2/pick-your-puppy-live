@@ -154,7 +154,8 @@ export async function getCombinedAdSpend(start: Date, end: Date): Promise<Combin
     // York midnight is the previous evening in Los Angeles, which would add
     // a whole extra day: "Today" would include all of yesterday).
     const since = businessLocalDateString(start);
-    const until = businessLocalDateString(new Date(end.getTime() - 1));
+    // Never ask Meta for future days (a goal period can end later this month).
+    const until = businessLocalDateString(new Date(Math.min(end.getTime(), Date.now()) - 1));
     const [spend, campaigns, manual] = await Promise.all([
       until < since ? Promise.resolve([]) : cachedMetaSpend(cfg.accountId, since, until),
       cachedMetaCampaigns(cfg.accountId),

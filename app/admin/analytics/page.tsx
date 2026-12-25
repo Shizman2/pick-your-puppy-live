@@ -15,22 +15,25 @@ import { VisitorGapNote } from "../../../components/admin/analytics/dashboard/Sh
 import { overlapsVisitorTrackingGap } from "../../../lib/analytics/dashboardMath";
 import { getDateWindow } from "../../../lib/analytics/queries";
 import { getUnreadConversationCount } from "../../../lib/unreadCount";
+import { SINCE_REPORTING_START_LABEL } from "../../../lib/reportingPeriod";
 import "../../../components/admin/layout/adminShell.css";
 import "../../../components/admin/analytics/analytics.css";
 import "../../../components/admin/analytics/dashboard/analyticsDashboard.css";
 
 export const dynamic = "force-dynamic";
 
-const COMPARE_LABEL: Record<DateRangeKey, string> = {
-  today: "vs yesterday",
-  "7d": "vs previous 7 days",
-  "30d": "vs previous 30 days",
-};
-
 function parseRange(value: string | undefined): DateRangeKey {
-  if (value === "today" || value === "7d" || value === "30d") return value;
-  return "7d"; // default, per the approved spec
+  if (value === "comeback" || value === "today" || value === "7d" || value === "30d") return value;
+  return "comeback"; // default: comeback reporting since Dec 24, 2026 (lib/reportingPeriod.ts)
 }
+
+/** No previous-period comparisons (comeback reporting) - each card just says which period it covers. */
+const PERIOD_LABEL: Record<DateRangeKey, string> = {
+  comeback: SINCE_REPORTING_START_LABEL,
+  today: "Today",
+  "7d": "Last 7 days",
+  "30d": "Last 30 days",
+};
 
 /**
  * Analytics Dashboard (top, per the approved mockup - see
@@ -71,7 +74,9 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: { 
     }),
   ]);
 
-  const compareLabel = COMPARE_LABEL[range];
+  // A range reaching back before Dec 24 is shortened to start there - say so.
+  const period = getDateWindow(range);
+  const periodLabel = period.shortened ? `${PERIOD_LABEL[range]} (from Dec 24, 2026)` : PERIOD_LABEL[range];
 
   return (
     <AdminSidebar active="analytics" unreadMessageCount={unreadMessageCount} userEmail={userEmail}>
@@ -102,10 +107,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: { 
         <div className="adash-section">
           <h2 className="adash-section-title">Website Analytics</h2>
           <p className="adash-section-sub">See how visitors are finding and using your website.</p>
-          {(() => {
-            const w = getDateWindow(range);
-            return overlapsVisitorTrackingGap(w.start, w.end) ? <VisitorGapNote /> : null;
-          })()}
+          {overlapsVisitorTrackingGap(period.start, period.end) ? <VisitorGapNote /> : null}
         </div>
 
         <div className="analytics-metric-row">
@@ -114,16 +116,16 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: { 
             colorKey="blue"
             value={metrics.landingVisitors.value}
             label="Funnel Page Visitors"
-            changePercent={metrics.landingVisitors.percentChange}
-            compareLabel={compareLabel}
+            changePercent={null}
+            compareLabel={periodLabel}
           />
           <MetricCard
             icon={<VisitorsIcon />}
             colorKey="teal"
             value={metrics.visitors.value}
             label="Website Visitors"
-            changePercent={metrics.visitors.percentChange}
-            compareLabel={compareLabel}
+            changePercent={null}
+            compareLabel={periodLabel}
           />
           <MetricCard
             icon={<OnlineNowIcon />}

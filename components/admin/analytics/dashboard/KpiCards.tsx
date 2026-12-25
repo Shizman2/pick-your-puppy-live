@@ -5,7 +5,6 @@ import { ClipboardCheckIcon, DollarIcon, MegaphoneIcon, PeopleIcon } from "./Das
 
 /** The four color-coded headline cards. Unknown money values say so instead of showing $0. */
 export default function KpiCards({ data }: { data: AnalyticsDashboard }) {
-  const revenueUnrecorded = data.puppiesSold > 0 && data.salesRevenueCents === 0;
   return (
     <div className="adash-kpis">
       <div className="adash-kpi adash-kpi--red">
@@ -48,17 +47,10 @@ export default function KpiCards({ data }: { data: AnalyticsDashboard }) {
       <div className="adash-kpi adash-kpi--purple">
         <span className="adash-kpi-icon"><DollarIcon /></span>
         <div className="adash-kpi-label">Sales Revenue</div>
-        {revenueUnrecorded && data.soldWithoutPrice === data.puppiesSold ? (
-          <div className="adash-kpi-value adash-kpi-value--muted">Not recorded</div>
-        ) : (
-          <div className="adash-kpi-value">{formatMoney(data.salesRevenueCents)}</div>
-        )}
+        <div className="adash-kpi-value">{formatMoney(data.salesRevenueCents)}</div>
         <span className="adash-pill">
           {data.puppiesSold} {data.puppiesSold === 1 ? "puppy" : "puppies"} sold
         </span>
-        {data.soldWithoutPrice > 0 && (
-          <div className="adash-kpi-note">{data.soldWithoutPrice} without a recorded sale price</div>
-        )}
       </div>
     </div>
   );
