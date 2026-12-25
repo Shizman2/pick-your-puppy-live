@@ -4,21 +4,56 @@ import { isNonProductionEnvironmentServer } from "../../../../lib/analytics/envi
 import { isLikelyBot } from "../../../../lib/analytics/botDetection";
 import { LANDING_ALLOWED_ORIGINS, LANDING_TEST_ID_PREFIX, MAX_LANDING_VISITOR_ID_LENGTH } from "../../../../lib/analytics/constants";
 import { sendPushToAdmins } from "../../../../lib/push";
-import type { PushNotificationPayload } from "../../../../lib/pushTypes";
+import {
+  buildFunnelVisitorNotification,
+  FUNNEL_ALERT_WINDOW_MS,
+  funnelAlertWindowStart,
+  isFirstVisitorInWindow,
+} from "../../../../lib/adminNotifications";
 
 export const dynamic = "force-dynamic";
 
-/** Only included when the data actually exists - never shown as "Unknown"/blank. */
-function buildFunnelVisitorNotification(utmSource: string | null, utmCampaign: string | null): PushNotificationPayload {
-  const lines = ["Someone just visited your Puppy Plugs funnel."];
-  if (utmSource) lines.push(`Source: ${utmSource}`);
-  if (utmCampaign) lines.push(`Campaign: ${utmCampaign}`);
-  return {
-    title: "New Funnel Visitor",
-    body: lines.join("\n"),
-    url: "/admin/analytics",
-    tag: "funnel_visitor",
-  };
+type AdminClient = ReturnType<typeof createAdminClient>;
+
+/**
+ * Visitor alerts are limited to one per 15-minute window (:00, :15, :30,
+ * :45): the first new visitor of a window alerts immediately, later ones in
+ * that window are recorded as usual but don't alert. Decided from
+ * landing_visitors itself (the earliest real visitor of the window), so it
+ * holds across server instances without any extra state. Returns null when
+ * this visitor shouldn't alert.
+ */
+async function funnelVisitorAlertFor(
+  admin: AdminClient,
+  visitorId: string,
+  nowIso: string,
+  utmSource: string | null,
+  utmCampaign: string | null
+) {
+  const windowStart = funnelAlertWindowStart(nowIso);
+  const notTest = `${LANDING_TEST_ID_PREFIX}%`;
+
+  const { data: earliest, error } = await admin
+    .from("landing_visitors")
+    .select("id")
+    .gte("first_seen_at", windowStart)
+    .not("id", "like", notTest)
+    .order("first_seen_at", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  // On a failed lookup, alert rather than risk missing the visitor.
+  if (error) console.error("[analytics] funnel visitor alert window lookup failed:", error.message);
+  if (!error && !isFirstVisitorInWindow(earliest, visitorId)) return null;
+
+  const { count } = await admin
+    .from("landing_visitors")
+    .select("id", { count: "exact", head: true })
+    .gte("first_seen_at", new Date(Date.parse(nowIso) - FUNNEL_ALERT_WINDOW_MS).toISOString())
+    .lt("first_seen_at", nowIso)
+    .not("id", "like", notTest);
+
+  return buildFunnelVisitorNotification({ utmSource, utmCampaign, otherRecentVisitors: count ?? 0, windowStart });
 }
 
 /**
@@ -141,9 +176,10 @@ export async function POST(request: NextRequest) {
     console.error("[analytics] failed to insert landing_page_events:", eventError.message, eventError.details || "");
   }
 
-  // Admin push notification - fires at most once per unique landing
-  // visitor (only on the branch that just inserted a brand-new row
-  // above), never on a repeat page view, refresh, or losing race. Never
+  // Admin push notification - only ever for a unique landing visitor
+  // (only on the branch that just inserted a brand-new row above), never
+  // on a repeat page view, refresh, or losing race; and of those, only the
+  // first of each 15-minute window (see funnelVisitorAlertFor). Never
   // allowed to affect this response either way - tracking has already
   // fully succeeded by this point regardless of whether the push does.
   // Skipped for ?pp_test=1 verification visits (id prefixed "test_" -
@@ -152,7 +188,8 @@ export async function POST(request: NextRequest) {
   // never alert a real admin.
   if (isNewUniqueVisitor && !landingVisitorId.startsWith(LANDING_TEST_ID_PREFIX)) {
     try {
-      await sendPushToAdmins("funnel_visitor", buildFunnelVisitorNotification(utmSource, utmCampaign));
+      const notification = await funnelVisitorAlertFor(admin, landingVisitorId, nowIso, utmSource, utmCampaign);
+      if (notification) await sendPushToAdmins("funnel_visitor", notification);
     } catch (err) {
       console.error("[analytics] funnel visitor push failed:", err);
     }

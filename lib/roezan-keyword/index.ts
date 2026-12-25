@@ -1,6 +1,8 @@
 import "server-only";
 import { createAdminClient } from "../supabase/admin";
 import { handleDelivery, KEYWORD_SOURCE, PLACEHOLDER_NAME, type KeywordLead, type RecordResult } from "./webhook";
+import { sendPushToAdmins } from "../push";
+import { buildKeywordLeadNotification, isFirstKeywordTextInWindow, KEYWORD_LEAD_REPEAT_WINDOW_MS } from "../adminNotifications";
 
 /**
  * Environment (server-only):
@@ -35,9 +37,39 @@ async function recordLead(lead: KeywordLead): Promise<RecordResult> {
   return r.duplicate ? { duplicate: true } : { duplicate: false, contactId: String(r.contact_id), created: !!r.created };
 }
 
+/**
+ * Admin push for a newly recorded keyword lead, opening the contact.
+ * Duplicates: a redelivery of the same text never gets here (the database
+ * reports it as a duplicate), and a repeat text from the same contact
+ * within 24 hours doesn't alert again - only the earliest text of the
+ * window does, so of two texts recorded at once exactly one alerts.
+ */
+async function notifyKeywordLead(lead: KeywordLead, recorded: { contactId: string; created: boolean }): Promise<void> {
+  const since = new Date(Date.now() - KEYWORD_LEAD_REPEAT_WINDOW_MS).toISOString();
+  const { data, error } = await createAdminClient()
+    .from("roezan_keyword_events")
+    .select("id, fingerprint, created_at")
+    .eq("contact_id", recorded.contactId)
+    .gte("created_at", since);
+  // On a failed lookup, alert rather than risk missing the lead.
+  if (error) log("warn", `keyword lead repeat check failed: ${error.message}`);
+  else if (!isFirstKeywordTextInWindow(data || [], lead.fingerprint)) {
+    log("info", `repeat keyword text from contact ${recorded.contactId} within 24h; no admin alert`);
+    return;
+  }
+  const notification = buildKeywordLeadNotification({
+    contactId: recorded.contactId,
+    firstName: lead.firstName,
+    keyword: lead.keyword,
+    created: recorded.created,
+    fingerprint: lead.fingerprint,
+  });
+  await sendPushToAdmins(notification.eventType, notification.payload);
+}
+
 export function handleRoezanWebhook(rawBody: string, signature: string | null) {
   const secrets = [process.env.ROEZAN_WEBHOOK_SECRET || "", process.env.ROEZAN_WEBHOOK_SECRET_PREVIOUS || ""].filter(Boolean);
-  return handleDelivery(rawBody, signature, { secrets, record: recordLead, log });
+  return handleDelivery(rawBody, signature, { secrets, record: recordLead, notify: notifyKeywordLead, log });
 }
 
 /**

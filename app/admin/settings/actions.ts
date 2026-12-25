@@ -245,7 +245,8 @@ export async function sendTestNotification(): Promise<ActionResult> {
     title: "The Puppy Plugs",
     body: "Push notifications are working.",
     url: "/admin/settings",
-    tag: "test-notification",
+    // Unique per test, so a repeat test shows a new notification instead of silently replacing the last one.
+    tag: `test-notification:${Date.now()}`,
   });
 
   if (sent === 0) {

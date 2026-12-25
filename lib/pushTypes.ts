@@ -30,11 +30,18 @@ export type NotificationEventType =
   | "contact_message"
   | "puppy_inquiry"
   | "puppy_finder_selection"
-  | "funnel_visitor";
+  | "funnel_visitor"
+  | "webinar_registration"
+  | "keyword_lead";
 
+/**
+ * The preference switch for each event type. null = no switch yet: always
+ * sent (webinar registrations and PUPPY keyword leads, until their switches
+ * are added in admin_notification_preferences).
+ */
 export const NOTIFICATION_PREFERENCE_KEY: Record<
   NotificationEventType,
-  keyof Pick<
+  | keyof Pick<
     AdminNotificationPreferencesRow,
     | "notify_reservation_requests"
     | "notify_puppy_finder_requests"
@@ -43,6 +50,7 @@ export const NOTIFICATION_PREFERENCE_KEY: Record<
     | "notify_puppy_finder_selections"
     | "notify_funnel_visitors"
   >
+  | null
 > = {
   reservation_request: "notify_reservation_requests",
   puppy_finder_request: "notify_puppy_finder_requests",
@@ -50,6 +58,8 @@ export const NOTIFICATION_PREFERENCE_KEY: Record<
   puppy_inquiry: "notify_puppy_inquiries",
   puppy_finder_selection: "notify_puppy_finder_selections",
   funnel_visitor: "notify_funnel_visitors",
+  webinar_registration: null,
+  keyword_lead: null,
 };
 
 export interface PushNotificationPayload {

@@ -213,3 +213,56 @@ describe("guarantees", () => {
     assert.doesNotMatch(sql, /sms_marketing_consent|insert into inquiries/);
   });
 });
+
+describe("admin alert (notify)", () => {
+  type Call = { lead: KeywordLead; recorded: { contactId: string; created: boolean } };
+  const withNotify = (calls: Call[], impl?: () => Promise<void>) => (body: string) =>
+    handleDelivery(body, sign(body), {
+      secrets: [SECRET],
+      record,
+      notify: async (lead, rec) => {
+        calls.push({ lead, recorded: rec });
+        if (impl) await impl();
+      },
+    });
+
+  it("alerts once for a newly recorded lead, with the contact it was recorded on", async () => {
+    const calls: Call[] = [];
+    const r = await withNotify(calls)(JSON.stringify(payload()));
+    assert.equal(r.status, 200);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].recorded, { contactId: "c1", created: true });
+    assert.equal(calls[0].lead.keyword, "PUPPY");
+  });
+
+  it("never alerts for a redelivery of the same text", async () => {
+    const calls: Call[] = [];
+    const send = withNotify(calls);
+    const body = JSON.stringify(payload());
+    await send(body);
+    const again = await send(body);
+    assert.deepEqual(again.body, { ok: true, duplicate: true });
+    assert.equal(calls.length, 1);
+  });
+
+  it("never alerts for a non-keyword text, a bad signature or a failed record", async () => {
+    const calls: Call[] = [];
+    await withNotify(calls)(JSON.stringify(payload({ content: "hello" })));
+    const body = JSON.stringify(payload());
+    await handleDelivery(body, sign(body, "wrong"), { secrets: [SECRET], record, notify: async () => void calls.push({} as Call) });
+    fail = true;
+    const r = await withNotify(calls)(JSON.stringify(payload({ received: "2026-12-21T15:00:00+0000" })));
+    assert.equal(r.status, 500);
+    assert.equal(calls.length, 0);
+  });
+
+  it("a failing alert never changes the response", async () => {
+    const calls: Call[] = [];
+    const r = await withNotify(calls, async () => {
+      throw new Error("push down");
+    })(JSON.stringify(payload()));
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { ok: true, created: true });
+    assert.equal(recorded.length, 1);
+  });
+});

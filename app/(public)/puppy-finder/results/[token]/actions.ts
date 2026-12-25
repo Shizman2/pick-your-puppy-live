@@ -79,7 +79,8 @@ export async function chooseOption(token: string, optionId: string): Promise<Cho
     title: "Puppy Selected!",
     body: `${name} chose ${puppyName}.`,
     url: `/admin/contacts/${proposal.contact_id}`,
-    tag: "puppy_finder_selection",
+    // One per request (only one selection per proposal can ever succeed), so it never replaces another notification.
+    tag: `puppy_finder_selection:${proposal.id}`,
   });
 
   revalidatePath(`/puppy-finder/results/${token}`);

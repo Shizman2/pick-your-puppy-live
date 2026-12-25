@@ -122,6 +122,11 @@ export type WebhookDeps = {
   /** Signing secrets accepted (current first). Empty = not configured: every request is refused. */
   secrets: string[];
   record: (lead: KeywordLead) => Promise<RecordResult>;
+  /**
+   * Admin alert for a newly recorded lead (never for a duplicate delivery).
+   * Best-effort: a failure is logged and never changes the response.
+   */
+  notify?: (lead: KeywordLead, recorded: { contactId: string; created: boolean }) => Promise<void>;
   log?: (level: "info" | "warn" | "error", msg: string) => void;
 };
 
@@ -161,6 +166,13 @@ export async function handleDelivery(rawBody: string, signature: string | null, 
       return { status: 200, body: { ok: true, duplicate: true } };
     }
     log("info", `${parsed.lead.keyword} keyword lead recorded on contact ${r.contactId}${r.created ? " (new)" : ""}`);
+    if (deps.notify) {
+      try {
+        await deps.notify(parsed.lead, { contactId: r.contactId, created: r.created });
+      } catch (err) {
+        log("error", `keyword lead admin alert failed: ${err instanceof Error ? err.message : "unknown"}`);
+      }
+    }
     return { status: 200, body: { ok: true, created: r.created } };
   } catch (err) {
     log("error", `recording keyword lead failed: ${err instanceof Error ? err.message : "unknown"}`);

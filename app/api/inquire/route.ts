@@ -12,8 +12,8 @@ import { recordPyplMarketingConsent } from "../../../lib/marketing-sms";
 import { attachClickAttributionToContact, AFFILIATE_CLICK_COOKIE } from "../../../lib/affiliateAttribution";
 import { linkFavoritesToContact } from "../../../lib/favorites";
 import { calculateScoreBump, clampScore } from "../../../lib/leadScore";
-import { sendPushToAdmins, sanitizeForNotification } from "../../../lib/push";
-import type { NotificationEventType } from "../../../lib/pushTypes";
+import { sendPushToAdmins } from "../../../lib/push";
+import { buildInquiryNotification } from "../../../lib/adminNotifications";
 import { syncInquiryToGHL } from "../../../lib/ghl";
 import { recordAnalyticsEvent } from "../../../lib/analytics/ingest";
 import { ANALYTICS_VISITOR_COOKIE, ANALYTICS_SESSION_COOKIE } from "../../../lib/analytics/constants";
@@ -48,62 +48,6 @@ function isRateLimited(ip: string): boolean {
   timestamps.push(now);
   submissionLog.set(ip, timestamps);
   return timestamps.length > RATE_LIMIT_MAX;
-}
-
-/**
- * Maps a saved inquiry to the admin push notification it should trigger,
- * if any. Returns null for inquiry types Phase 1 doesn't push for (pypl).
- * Notification bodies intentionally carry only a first name and
- * puppy/request context - no email, phone, or other customer detail.
- */
-function buildAdminNotification(
-  inquiryType: string,
-  body: Record<string, unknown>,
-  firstName: string,
-  contactId: string
-): { eventType: NotificationEventType; payload: { title: string; body: string; url: string; tag: string } } | null {
-  const url = `/admin/contacts/${contactId}`;
-  const name = sanitizeForNotification(firstName, 40) || "Someone";
-
-  if (inquiryType === "puppy_reservation") {
-    const puppyName = sanitizeForNotification(body.puppyName as string, 40) || "a puppy";
-    return {
-      eventType: "reservation_request",
-      payload: { title: "New Reservation Request", body: `${name} wants ${puppyName}.`, url, tag: "reservation_request" },
-    };
-  }
-
-  if (inquiryType === "puppy_finder") {
-    const breed = sanitizeForNotification(body.breed as string, 30);
-    const gender = sanitizeForNotification(body.genderPreference as string, 20);
-    const looking = [gender, breed].filter(Boolean).join(" ") || "a puppy";
-    return {
-      eventType: "puppy_finder_request",
-      payload: {
-        title: "New Puppy Finder Request",
-        body: `${name} is looking for ${looking}.`,
-        url,
-        tag: "puppy_finder_request",
-      },
-    };
-  }
-
-  if (inquiryType === "general") {
-    return {
-      eventType: "contact_message",
-      payload: { title: "New Contact Message", body: `New message from ${name}.`, url, tag: "contact_message" },
-    };
-  }
-
-  if (inquiryType === "puppy_interest") {
-    const puppyName = sanitizeForNotification(body.puppyName as string, 40) || "a puppy";
-    return {
-      eventType: "puppy_inquiry",
-      payload: { title: "New Puppy Inquiry", body: `${name} asked about ${puppyName}.`, url, tag: "puppy_inquiry" },
-    };
-  }
-
-  return null;
 }
 
 export async function POST(request: NextRequest) {
@@ -469,8 +413,10 @@ export async function POST(request: NextRequest) {
   // 7. Admin push notification - alert layer only, never blocks or fails
   // this response. Every form funnels through this single route, so
   // this is the one place notifications are triggered (no risk of the
-  // same submission firing more than one push).
-  const notification = buildAdminNotification(inquiryType, body, firstName, contact.id);
+  // same submission firing more than one push). Sent immediately for
+  // every type, webinar registrations included; tagged with this inquiry
+  // so it never replaces an earlier notification on the device.
+  const notification = buildInquiryNotification({ inquiryType, body, firstName, contactId: contact.id, inquiryId });
   if (notification) {
     await bestEffort("admin push", () => sendPushToAdmins(notification.eventType, notification.payload));
   }

@@ -1,5 +1,6 @@
 import { START_PAGE_SOURCE, WEBINAR_PAGE_SOURCE } from "./sources.generated";
 import { metaPixelLandingScript } from "../meta-pixel/landing";
+import { landingVisitorTrackingScript } from "./visitorTracking";
 
 /**
  * Pick Your Puppy Live landing pages, recovered from the expired GHL funnel
@@ -13,6 +14,9 @@ import { metaPixelLandingScript } from "../meta-pixel/landing";
  *     - the event date comes from the events table, and the date/time text
  *       is shown in Eastern time on every device (the countdown already
  *       targets an absolute instant)
+ *     - landing-page visitor tracking, which GHL added from the funnel
+ *       settings rather than the custom code - see ./visitorTracking.ts
+ *       (/start's custom code already carries its own copy)
  *   Both pages:
  *     - GHL's page wrapper (sections/rows/columns + the CSS that styled
  *       them) is reproduced so spacing matches the live pages exactly
@@ -99,7 +103,7 @@ function headTags({ title, tabTitle, description, image }: HeadMeta): string {
   return tags.join("");
 }
 
-function ghlDocument(meta: HeadMeta, ids: GhlIds, customCode: string): string {
+function ghlDocument(meta: HeadMeta, ids: GhlIds, customCode: string, bodyEnd = ""): string {
   const { section, row, col, code } = ids;
   return (
     `<!DOCTYPE html><html lang="en"><head>${headTags(meta)}${metaPixelLandingScript()}<style>${ghlCss(ids)}</style></head>` +
@@ -110,7 +114,7 @@ function ghlDocument(meta: HeadMeta, ids: GhlIds, customCode: string): string {
     `<div id="${col}" class="c-column c-wrapper ${col}"><div class="vertical inner">` +
     `<div id="${code}" class="c-custom-code c-wrapper ${code}"><span></span>` +
     `<div id="${code}__custom-code" class="custom-code-container c${code}">${customCode}</div>` +
-    `</div></div></div></div></div></div></div></div></body></html>`
+    `</div></div></div></div></div></div></div></div>${bodyEnd}</body></html>`
   );
 }
 
@@ -151,6 +155,7 @@ const WEBINAR_TEMPLATE = (() => {
     { tabTitle: "Pick Your Puppy Live | The Puppy Plugs", image: "/pypl/og-webinar.png" },
     WEBINAR_IDS,
     html,
+    landingVisitorTrackingScript(),
   );
 })();
 

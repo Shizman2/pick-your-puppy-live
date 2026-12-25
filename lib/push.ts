@@ -2,7 +2,7 @@ import "server-only";
 import webpush from "web-push";
 import { createAdminClient } from "./supabase/admin";
 import type { AdminNotificationPreferencesRow, NotificationEventType, PushNotificationPayload, PushSubscriptionRow } from "./pushTypes";
-import { NOTIFICATION_PREFERENCE_KEY } from "./pushTypes";
+import { adminWantsEvent } from "./adminNotifications";
 
 let vapidConfigured = false;
 
@@ -113,13 +113,9 @@ export async function sendPushToAdmins(
     const prefsByAdmin = new Map<string, AdminNotificationPreferencesRow>(
       ((preferences || []) as AdminNotificationPreferencesRow[]).map((p) => [p.admin_user_id, p])
     );
-    const prefKey = NOTIFICATION_PREFERENCE_KEY[eventType];
-
-    const eligible = ((subscriptions || []) as PushSubscriptionRow[]).filter((sub) => {
-      const prefs = prefsByAdmin.get(sub.admin_user_id);
-      // No preferences row yet = defaults apply (all event types on).
-      return prefs ? prefs[prefKey] : true;
-    });
+    const eligible = ((subscriptions || []) as PushSubscriptionRow[]).filter((sub) =>
+      adminWantsEvent(prefsByAdmin.get(sub.admin_user_id), eventType)
+    );
 
     if (eligible.length === 0) return;
 
@@ -129,8 +125,4 @@ export async function sendPushToAdmins(
   }
 }
 
-/** Truncates and strips newlines from customer-submitted text before it goes into a notification. */
-export function sanitizeForNotification(value: string | null | undefined, maxLength = 60): string {
-  if (!value) return "";
-  return value.replace(/[\r\n]+/g, " ").trim().slice(0, maxLength);
-}
+export { sanitizeForNotification } from "./adminNotifications";
