@@ -82,18 +82,38 @@ export async function sendPushToSubscriptions(
 }
 
 /**
- * Sends a push notification to every enabled admin device subscribed to
- * this event type. This is an alert layer, not the source of truth -
- * it never throws, so a Web Push failure (missing config, expired
- * subscription, network error) can never break the caller's request.
+ * What happened to one alert's push:
+ *   sent           at least one device accepted it
+ *   failed         there were devices for it, and every attempt failed
+ *   no_devices     no enabled device is registered
+ *   not_configured Web Push isn't configured (VAPID env vars) or couldn't load its data
+ *   disabled       devices exist, but this alert type is switched off
  */
-export async function sendPushToAdmins(
+export type PushOutcome = {
+  status: "sent" | "failed" | "no_devices" | "not_configured" | "disabled";
+  sent: number;
+  failed: number;
+  /** Any admin has backup email switched on (migration 049; off when the column is absent). */
+  emailBackupEnabled: boolean;
+};
+
+/**
+ * Sends a push notification to every enabled admin device subscribed to
+ * this event type and reports the outcome. This is an alert layer, not the
+ * source of truth - it never throws, so a Web Push failure (missing config,
+ * expired subscription, network error) can never break the caller's request.
+ */
+export async function sendPushForEvent(
   eventType: NotificationEventType,
   payload: PushNotificationPayload
-): Promise<void> {
+): Promise<PushOutcome> {
+  const outcome = (status: PushOutcome["status"], emailBackupEnabled = false, sent = 0, failed = 0): PushOutcome => ({
+    status,
+    sent,
+    failed,
+    emailBackupEnabled,
+  });
   try {
-    if (!ensureVapidConfigured()) return;
-
     const admin = createAdminClient();
 
     const [{ data: subscriptions, error: subsError }, { data: preferences, error: prefsError }] = await Promise.all([
@@ -103,26 +123,38 @@ export async function sendPushToAdmins(
 
     if (subsError) {
       console.error("push: failed to load subscriptions", subsError.message);
-      return;
+      return outcome("not_configured");
     }
     if (prefsError) {
       console.error("push: failed to load notification preferences", prefsError.message);
-      return;
+      return outcome("not_configured");
     }
 
-    const prefsByAdmin = new Map<string, AdminNotificationPreferencesRow>(
-      ((preferences || []) as AdminNotificationPreferencesRow[]).map((p) => [p.admin_user_id, p])
-    );
-    const eligible = ((subscriptions || []) as PushSubscriptionRow[]).filter((sub) =>
-      adminWantsEvent(prefsByAdmin.get(sub.admin_user_id), eventType)
-    );
+    const prefRows = (preferences || []) as AdminNotificationPreferencesRow[];
+    const prefsByAdmin = new Map<string, AdminNotificationPreferencesRow>(prefRows.map((p) => [p.admin_user_id, p]));
+    const emailBackupEnabled = prefRows.some((p) => p.email_backup_enabled === true);
+    // Backup email follows the type's switch too: never email an alert type that is switched off.
+    const anyoneWants = prefRows.length === 0 || prefRows.some((p) => adminWantsEvent(p, eventType));
 
-    if (eligible.length === 0) return;
+    const subs = (subscriptions || []) as PushSubscriptionRow[];
+    if (subs.length === 0) return outcome(anyoneWants ? "no_devices" : "disabled", emailBackupEnabled && anyoneWants);
 
-    await sendPushToSubscriptions(eligible, payload);
+    const eligible = subs.filter((sub) => adminWantsEvent(prefsByAdmin.get(sub.admin_user_id), eventType));
+    if (eligible.length === 0) return outcome("disabled");
+
+    if (!ensureVapidConfigured()) return outcome("not_configured", emailBackupEnabled);
+
+    const { sent, failed } = await sendPushToSubscriptions(eligible, payload);
+    return outcome(sent > 0 ? "sent" : "failed", emailBackupEnabled, sent, failed);
   } catch (err) {
     console.error("push: unexpected error sending notifications", err);
+    return outcome("not_configured");
   }
+}
+
+/** Fire-and-report-nothing form of sendPushForEvent, for callers that don't record the alert. */
+export async function sendPushToAdmins(eventType: NotificationEventType, payload: PushNotificationPayload): Promise<void> {
+  await sendPushForEvent(eventType, payload);
 }
 
 export { sanitizeForNotification } from "./adminNotifications";

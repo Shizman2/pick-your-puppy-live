@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "../../../../../lib/supabase/admin";
-import { sendPushToAdmins, sanitizeForNotification } from "../../../../../lib/push";
+import { sanitizeForNotification } from "../../../../../lib/push";
+import { notifyOwner } from "../../../../../lib/ownerNotifications";
 
 export type ChooseResult = { success: true } | { success: false; error: string };
 
@@ -75,12 +76,18 @@ export async function chooseOption(token: string, optionId: string): Promise<Cho
 
   const name = sanitizeForNotification(contact?.first_name, 40) || "A customer";
   const puppyName = sanitizeForNotification(puppyLabel, 40);
-  await sendPushToAdmins("puppy_finder_selection", {
-    title: "Puppy Selected!",
-    body: `${name} chose ${puppyName}.`,
-    url: `/admin/contacts/${proposal.contact_id}`,
-    // One per request (only one selection per proposal can ever succeed), so it never replaces another notification.
-    tag: `puppy_finder_selection:${proposal.id}`,
+  await notifyOwner({
+    eventType: "puppy_finder_selection",
+    // One per request (only one selection per proposal can ever succeed).
+    eventKey: `selection:${proposal.id}`,
+    contactId: proposal.contact_id,
+    payload: {
+      title: "Puppy Selected!",
+      body: `${name} chose ${puppyName}.`,
+      url: `/admin/contacts/${proposal.contact_id}`,
+      // Unique per request, so it never replaces another notification.
+      tag: `puppy_finder_selection:${proposal.id}`,
+    },
   });
 
   revalidatePath(`/puppy-finder/results/${token}`);

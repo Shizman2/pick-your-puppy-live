@@ -54,24 +54,35 @@ function getDeviceLabel(): string {
   return `${platform} / ${browser}`;
 }
 
+type PreferenceKey = keyof Pick<
+  AdminNotificationPreferencesRow,
+  | "notify_reservation_requests"
+  | "notify_puppy_finder_requests"
+  | "notify_contact_messages"
+  | "notify_puppy_inquiries"
+  | "notify_puppy_finder_selections"
+  | "notify_funnel_visitors"
+  | "notify_webinar_registrations"
+  | "notify_keyword_leads"
+  | "notify_sms_replies"
+  | "email_backup_enabled"
+>;
+
 const PREFERENCE_TOGGLES: {
-  key: keyof Pick<
-    AdminNotificationPreferencesRow,
-    | "notify_reservation_requests"
-    | "notify_puppy_finder_requests"
-    | "notify_contact_messages"
-    | "notify_puppy_inquiries"
-    | "notify_puppy_finder_selections"
-    | "notify_funnel_visitors"
-  >;
+  key: PreferenceKey;
   label: string;
+  /** Needs migration 049 (supabase/049_owner_notifications.sql). */
+  stepB?: boolean;
 }[] = [
+  { key: "notify_webinar_registrations", label: "Webinar Registrations", stepB: true },
   { key: "notify_reservation_requests", label: "Reservation Requests" },
   { key: "notify_puppy_finder_requests", label: "Puppy Finder Requests" },
   { key: "notify_contact_messages", label: "Contact Messages" },
   { key: "notify_puppy_inquiries", label: "Puppy Inquiries" },
   { key: "notify_puppy_finder_selections", label: "Puppy Finder Selections" },
   { key: "notify_funnel_visitors", label: "Funnel Visitor Notifications" },
+  { key: "notify_keyword_leads", label: "PUPPY Text Leads", stepB: true },
+  { key: "notify_sms_replies", label: "Text Messages (replies to our texts)", stepB: true },
 ];
 
 const DEFAULT_PREFS = {
@@ -81,14 +92,22 @@ const DEFAULT_PREFS = {
   notify_puppy_inquiries: true,
   notify_puppy_finder_selections: true,
   notify_funnel_visitors: true,
+  notify_webinar_registrations: true,
+  notify_keyword_leads: true,
+  notify_sms_replies: true,
+  email_backup_enabled: false,
 };
 
 export default function NotificationSettingsClient({
   subscriptions,
   preferences,
+  stepBReady = false,
+  backupEmailConfigured = false,
 }: {
   subscriptions: PushSubscriptionRow[];
   preferences: AdminNotificationPreferencesRow | null;
+  stepBReady?: boolean;
+  backupEmailConfigured?: boolean;
 }) {
   const [support, setSupport] = useState<SupportState>("checking");
   const [permission, setPermission] = useState<PermissionState>("default");
@@ -96,7 +115,8 @@ export default function NotificationSettingsClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
-  const [prefs, setPrefs] = useState(preferences || DEFAULT_PREFS);
+  // Columns missing before migration 049 fall back to their defaults.
+  const [prefs, setPrefs] = useState<Record<PreferenceKey, boolean | undefined>>({ ...DEFAULT_PREFS, ...(preferences || {}) });
 
   useEffect(() => {
     async function detect() {
@@ -208,7 +228,7 @@ export default function NotificationSettingsClient({
     window.location.reload();
   }
 
-  async function handleTogglePref(key: (typeof PREFERENCE_TOGGLES)[number]["key"]) {
+  async function handleTogglePref(key: PreferenceKey) {
     const next = { ...prefs, [key]: !prefs[key] };
     setPrefs(next);
     await updateNotificationPreferences({ [key]: next[key] });
@@ -286,13 +306,30 @@ export default function NotificationSettingsClient({
         Notify Me About
       </h3>
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {PREFERENCE_TOGGLES.map((toggle) => (
+        {PREFERENCE_TOGGLES.filter((toggle) => stepBReady || !toggle.stepB).map((toggle) => (
           <label key={toggle.key} className="settings-checkbox-row">
             <input type="checkbox" checked={Boolean(prefs[toggle.key])} onChange={() => handleTogglePref(toggle.key)} />
             {toggle.label}
           </label>
         ))}
       </div>
+
+      {stepBReady && (
+        <>
+          <h3 className="admin-card__title" style={{ fontSize: 14, marginTop: 24, marginBottom: 10 }}>
+            Backup Email
+          </h3>
+          <label className="settings-checkbox-row">
+            <input type="checkbox" checked={Boolean(prefs.email_backup_enabled)} onChange={() => handleTogglePref("email_backup_enabled")} />
+            Email me when a lead or text message alert couldn&apos;t be pushed to any device
+          </label>
+          <p className="contacts-subtitle" style={{ marginTop: 6 }}>
+            Only sent when every push attempt fails. At most 10 a day, and never when customer emails could run short of the
+            daily sending limit.{" "}
+            {backupEmailConfigured ? "The backup address is set." : "The backup address isn't set yet (OWNER_ALERT_EMAIL in Netlify)."}
+          </p>
+        </>
+      )}
 
       <h3 className="admin-card__title" style={{ fontSize: 14, marginTop: 24, marginBottom: 10 }}>
         Notification Devices

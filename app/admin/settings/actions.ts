@@ -75,6 +75,10 @@ export async function updateNotificationPreferences(
       | "notify_puppy_inquiries"
       | "notify_puppy_finder_selections"
       | "notify_funnel_visitors"
+      | "notify_webinar_registrations"
+      | "notify_keyword_leads"
+      | "notify_sms_replies"
+      | "email_backup_enabled"
     >
   >
 ): Promise<ActionResult> {

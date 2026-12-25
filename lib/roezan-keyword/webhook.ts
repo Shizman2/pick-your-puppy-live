@@ -55,6 +55,7 @@ type Payload = {
   content?: unknown;
   received?: unknown;
   from?: unknown;
+  converseUrl?: unknown;
 };
 
 export type KeywordLead = {
@@ -110,6 +111,35 @@ export function parseDelivery(payload: Payload): Parsed {
   };
 }
 
+/** Any other inbound text (not a keyword): recorded and, if wanted, pushed to the owner. */
+export type TextReply = {
+  fingerprint: string;
+  phoneNormalized: string;
+  /** Up to 1,000 characters; may be empty (e.g. a picture with no text). */
+  text: string;
+  firstName: string | null;
+  /** Link to the conversation in Roezan, only when it really points at app.roezan.com. */
+  roezanUrl: string | null;
+};
+
+const ROEZAN_APP = "https://app.roezan.com/";
+
+/** A signed message.receive payload that isn't a keyword -> the reply to record, or null (no usable sender). */
+export function parseReply(payload: Payload): TextReply | null {
+  if (payload?.event !== "message.receive") return null;
+  const rawPhone = str(payload.from, 30) || str(payload.contact?.phone_number, 30);
+  const phoneNormalized = normalizePhone(rawPhone);
+  if (!rawPhone || !phoneNormalized) return null;
+  const url = typeof payload.converseUrl === "string" ? payload.converseUrl.trim() : "";
+  return {
+    fingerprint: fingerprintOf(payload),
+    phoneNormalized,
+    text: typeof payload.content === "string" ? payload.content.trim().slice(0, 1000) : "",
+    firstName: str(payload.contact?.first_name, 100),
+    roezanUrl: url.startsWith(ROEZAN_APP) && url.length <= 500 ? url : null,
+  };
+}
+
 /** Same message -> same fingerprint (sender, Roezan contact, receive time, exact text). */
 export function fingerprintOf(payload: Payload): string {
   const parts = [payload.event, payload.contactId ?? null, payload.from ?? null, payload.received ?? null, payload.content ?? null];
@@ -127,6 +157,12 @@ export type WebhookDeps = {
    * Best-effort: a failure is logged and never changes the response.
    */
   notify?: (lead: KeywordLead, recorded: { contactId: string; created: boolean }) => Promise<void>;
+  /**
+   * Any other inbound text: record it (history + contact timeline) and alert
+   * the owner. Throws only when the text couldn't be recorded, so Roezan
+   * redelivers it (a redelivery is recognised and never recorded twice).
+   */
+  reply?: (reply: TextReply) => Promise<void>;
   log?: (level: "info" | "warn" | "error", msg: string) => void;
 };
 
@@ -157,7 +193,20 @@ export async function handleDelivery(rawBody: string, signature: string | null, 
     return { status: 400, body: { error: "invalid JSON" } };
   }
   const parsed = parseDelivery(payload);
-  if (parsed.kind === "ignore") return { status: 200, body: { ok: true, ignored: parsed.reason } };
+  if (parsed.kind === "ignore") {
+    if (parsed.reason === "not_keyword" && deps.reply) {
+      const reply = parseReply(payload);
+      if (reply) {
+        try {
+          await deps.reply(reply);
+        } catch (err) {
+          log("error", `recording text reply failed: ${err instanceof Error ? err.message : "unknown"}`);
+          return { status: 500, body: { error: "not recorded" } };
+        }
+      }
+    }
+    return { status: 200, body: { ok: true, ignored: parsed.reason } };
+  }
 
   try {
     const r = await deps.record(parsed.lead);

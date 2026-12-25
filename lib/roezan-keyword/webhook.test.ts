@@ -266,3 +266,62 @@ describe("admin alert (notify)", () => {
     assert.equal(recorded.length, 1);
   });
 });
+
+describe("text replies (non-keyword texts)", () => {
+  const withReply = (calls: unknown[], impl?: () => Promise<void>) => (body: string) =>
+    handleDelivery(body, sign(body), {
+      secrets: [SECRET],
+      record,
+      reply: async (r) => {
+        calls.push(r);
+        if (impl) await impl();
+      },
+    });
+
+  it("hands every signed non-keyword text to the reply handler; the response is unchanged", async () => {
+    const calls: any[] = [];
+    const r = await withReply(calls)(JSON.stringify(payload({ content: "Is Biscuit still available?" })));
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { ok: true, ignored: "not_keyword" });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].text, "Is Biscuit still available?");
+    assert.equal(calls[0].phoneNormalized, "5125550142");
+    assert.equal(calls[0].firstName, "Jane");
+    assert.equal(calls[0].roezanUrl, "https://app.roezan.com/admin/conversations?contact=28581");
+    assert.match(calls[0].fingerprint, /^[0-9a-f]{64}$/);
+    assert.equal(recorded.length, 0, "not a keyword lead");
+  });
+
+  it("keyword texts, bad signatures, other events and texts with no sender never reach it", async () => {
+    const calls: unknown[] = [];
+    const send = withReply(calls);
+    await send(JSON.stringify(payload()));
+    await send(JSON.stringify(payload({ event: "message.sent", content: "hi" })));
+    await send(JSON.stringify(payload({ content: "hi", from: null, contact: {} })));
+    const body = JSON.stringify(payload({ content: "hi" }));
+    await handleDelivery(body, "sha256=" + "0".repeat(64), { secrets: [SECRET], record, reply: async (r) => void calls.push(r) });
+    assert.equal(calls.length, 0);
+  });
+
+  it("a failure to record it returns 500 so Roezan redelivers", async () => {
+    const r = await withReply([], async () => {
+      throw new Error("db down");
+    })(JSON.stringify(payload({ content: "hi" })));
+    assert.equal(r.status, 500);
+  });
+
+  it("without a reply handler, behaviour is exactly as before", async () => {
+    const r = await deliver(JSON.stringify(payload({ content: "hi" })));
+    assert.deepEqual(r.body, { ok: true, ignored: "not_keyword" });
+  });
+
+  it("keeps only app.roezan.com conversation links, caps the text, allows an empty text", async () => {
+    const calls: any[] = [];
+    const send = withReply(calls);
+    await send(JSON.stringify(payload({ content: "x".repeat(1500), converseUrl: "https://evil.example/x" })));
+    await send(JSON.stringify(payload({ content: "", received: "2026-12-21T15:00:00+0000" })));
+    assert.equal(calls[0].roezanUrl, null);
+    assert.equal(calls[0].text.length, 1000);
+    assert.equal(calls[1].text, "");
+  });
+});

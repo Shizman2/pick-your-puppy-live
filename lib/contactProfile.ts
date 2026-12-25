@@ -7,6 +7,7 @@ import type { PuppyFinderProposalRow } from "./puppyFinderTypes";
 import { createPuppyFinderReadClient } from "./puppyFinderAccess";
 import { getContactAttributionHistory } from "./affiliateAttribution";
 import { getUnreadContactIds } from "./unreadCount";
+import { getLeadSources } from "./leadSourceData";
 
 /**
  * Fetches everything the Contact Profile page shows: the contact
@@ -79,7 +80,7 @@ export async function getContactProfileData(contactId: string): Promise<ContactP
       .order("created_at", { ascending: false }),
   ]);
 
-  const affiliateAttribution = await getContactAttributionHistory(contactId);
+  const [affiliateAttribution, leadSources] = await Promise.all([getContactAttributionHistory(contactId), getLeadSources(contactId)]);
 
   if (inquiriesError) throw new Error(inquiriesError.message);
   if (interestsError) throw new Error(interestsError.message);
@@ -103,5 +104,6 @@ export async function getContactProfileData(contactId: string): Promise<ContactP
     puppyFinderProposals: (proposalsData || []) as PuppyFinderProposalRow[],
     puppyFinderInquiries: finderInquiriesData || [],
     affiliateAttribution,
+    leadSources,
   };
 }

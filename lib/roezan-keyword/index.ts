@@ -1,8 +1,16 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { createAdminClient } from "../supabase/admin";
-import { handleDelivery, KEYWORD_SOURCE, PLACEHOLDER_NAME, type KeywordLead, type RecordResult } from "./webhook";
-import { sendPushToAdmins } from "../push";
-import { buildKeywordLeadNotification, isFirstKeywordTextInWindow, KEYWORD_LEAD_REPEAT_WINDOW_MS } from "../adminNotifications";
+import { handleDelivery, KEYWORD_SOURCE, PLACEHOLDER_NAME, type KeywordLead, type RecordResult, type TextReply } from "./webhook";
+import { deliverOwnerEvent, notifyOwner, recordOwnerEvent } from "../ownerNotifications";
+import {
+  buildKeywordLeadNotification,
+  buildSmsReplyNotification,
+  isComplianceKeyword,
+  isFirstKeywordTextInWindow,
+  KEYWORD_LEAD_REPEAT_WINDOW_MS,
+  SMS_REPLY_COOLDOWN_MS,
+} from "../adminNotifications";
 
 /**
  * Environment (server-only):
@@ -64,12 +72,86 @@ async function notifyKeywordLead(lead: KeywordLead, recorded: { contactId: strin
     created: recorded.created,
     fingerprint: lead.fingerprint,
   });
-  await sendPushToAdmins(notification.eventType, notification.payload);
+  await notifyOwner({ ...notification, eventKey: `keyword:${lead.fingerprint}`, contactId: recorded.contactId });
+}
+
+/**
+ * Any other inbound text. In order:
+ *  1. history row, keyed by the message fingerprint (a redelivery stops here)
+ *  2. the contact's Timeline, when the number belongs to a contact
+ *  3. push: one per contact (or unknown number) per 3 minutes, never the
+ *     message text or number digits on the lock screen, never for
+ *     STOP/HELP-type texts (Roezan answers those itself)
+ * Recording never waits on the push, and nothing here sends a text, so it
+ * can't hold up any automated reply. Until migration 049 is applied this is
+ * a no-op, as before. Throws only if the text couldn't be recorded.
+ */
+async function recordTextReply(reply: TextReply): Promise<void> {
+  const admin = createAdminClient();
+  const { data: matches, error: matchError } = await admin
+    .from("contacts")
+    .select("id, first_name, is_archived, last_activity_at")
+    .eq("phone_normalized", reply.phoneNormalized)
+    .order("last_activity_at", { ascending: false, nullsFirst: false })
+    .limit(5);
+  if (matchError) throw new Error(`contact lookup: ${matchError.message}`);
+  const rows = (matches || []) as { id: string; first_name: string | null; is_archived: boolean | null }[];
+  const contact = rows.find((c) => !c.is_archived) || rows[0] || null;
+
+  const compliance = isComplianceKeyword(reply.text);
+  const id = randomUUID();
+  const notification = buildSmsReplyNotification({
+    notificationId: id,
+    contactId: contact?.id ?? null,
+    contactFirstName: contact?.first_name === PLACEHOLDER_NAME ? null : contact?.first_name ?? reply.firstName,
+    fingerprint: reply.fingerprint,
+  });
+  const event = {
+    ...notification,
+    id,
+    eventKey: `sms:${reply.fingerprint}`,
+    contactId: contact?.id ?? null,
+    // In-app only. The text itself is kept here only for unknown numbers
+    // (a known contact's text is on their Timeline).
+    detail: {
+      last4: reply.phoneNormalized.slice(-4),
+      roezanUrl: reply.roezanUrl,
+      text: contact ? null : reply.text,
+      compliance,
+    },
+    cooldownKey: contact ? `contact:${contact.id}` : `phone:${reply.phoneNormalized}`,
+    cooldownMs: SMS_REPLY_COOLDOWN_MS,
+    skipPush: compliance,
+  };
+
+  const rec = await recordOwnerEvent(event);
+  if (rec.status === "unavailable" || rec.status === "duplicate") return;
+  if (rec.status === "error") throw new Error("text reply could not be recorded");
+
+  if (contact) {
+    const { error } = await admin.from("timeline_events").insert({
+      contact_id: contact.id,
+      event_type: "sms_received",
+      description: compliance
+        ? `Texted "${reply.text.slice(0, 40)}" (answered automatically by Roezan)`
+        : reply.text
+        ? `Text received: "${reply.text}"`
+        : "Text received (no text, e.g. a picture)",
+      metadata: { fingerprint: reply.fingerprint, roezan_url: reply.roezanUrl, notification_id: id },
+    });
+    if (error) log("warn", `timeline entry for a text reply failed: ${error.message}`);
+  }
+
+  try {
+    await deliverOwnerEvent(event, rec);
+  } catch (err) {
+    log("warn", `text reply alert failed: ${err instanceof Error ? err.message : "unknown"}`);
+  }
 }
 
 export function handleRoezanWebhook(rawBody: string, signature: string | null) {
   const secrets = [process.env.ROEZAN_WEBHOOK_SECRET || "", process.env.ROEZAN_WEBHOOK_SECRET_PREVIOUS || ""].filter(Boolean);
-  return handleDelivery(rawBody, signature, { secrets, record: recordLead, notify: notifyKeywordLead, log });
+  return handleDelivery(rawBody, signature, { secrets, record: recordLead, notify: notifyKeywordLead, reply: recordTextReply, log });
 }
 
 /**

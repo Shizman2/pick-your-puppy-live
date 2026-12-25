@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import SignOutButton from "../SignOutButton";
 import AdminRefreshButton from "./AdminRefreshButton";
+import { getUnreadNotificationCount } from "../../../app/admin/notifications/actions";
 
 export type AdminNavKey =
   | "dashboard"
@@ -17,6 +18,7 @@ export type AdminNavKey =
   | "breeders"
   | "breeds"
   | "messages"
+  | "notifications"
   | "tasks"
   | "pypl"
   | "reports"
@@ -53,6 +55,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: "breeders", label: "Breeders", href: "/admin/breeders", icon: <Icon path="M8 12a3 3 0 100-6 3 3 0 000 6zM16 12a3 3 0 100-6 3 3 0 000 6zM2 20c0-3 3-5 6-5s6 2 6 5M10 20c0-3 3-5 6-5s6 2 6 5" /> },
   { key: "breeds", label: "Breeds", href: "/admin/breeds", icon: <Icon path="M12 21c4-3 7-6 7-10a5 5 0 00-9.5-2A5 5 0 005 11c0 4 3 7 7 10zM9 8h.01M15 8h.01" /> },
   { key: "messages", label: "Messages", href: "/admin/messages", icon: <Icon path="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2v10z" /> },
+  { key: "notifications", label: "Notifications", href: "/admin/notifications", icon: <Icon path="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0" /> },
   { key: "assistant", label: "AI Assistant", href: "/admin/assistant", icon: <Icon path="M12 3.5c-5.2 0-9.25 3.5-9.25 7.8 0 2.4 1.25 4.5 3.25 5.9l-.85 3.3 3.75-1.95c1 .3 2 .45 3.1.45 5.2 0 9.25-3.5 9.25-7.7S17.2 3.5 12 3.5zM8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" /> },
   { key: "tasks", label: "Tasks", href: "/admin/tasks", icon: <Icon path="M9 11l3 3L22 4M3 12v7a2 2 0 002 2h14a2 2 0 002-2v-7" /> },
   { key: "pypl", label: "Pick Your Puppy Live", href: "/admin", icon: <Icon path="M12 8a4 4 0 010 8M8.5 5.5a8 8 0 000 13M15.5 5.5a8 8 0 010 13M12 12h.01" /> },
@@ -80,6 +83,20 @@ interface AdminSidebarProps {
  */
 export default function AdminSidebar({ active, unreadMessageCount = 0, userEmail, children }: AdminSidebarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  // Fetched here rather than passed by every admin page; 0 until it loads,
+  // and on any error (e.g. before migration 049).
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    getUnreadNotificationCount()
+      .then((n) => {
+        if (!cancelled) setUnreadNotificationCount(n);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [active]);
 
   return (
     <div className="adminshell">
@@ -120,6 +137,9 @@ export default function AdminSidebar({ active, unreadMessageCount = 0, userEmail
                 <span>{item.label}</span>
                 {item.key === "messages" && unreadMessageCount > 0 && (
                   <span className="adminshell-navbadge">{unreadMessageCount}</span>
+                )}
+                {item.key === "notifications" && unreadNotificationCount > 0 && (
+                  <span className="adminshell-navbadge">{unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}</span>
                 )}
               </Link>
             ) : (

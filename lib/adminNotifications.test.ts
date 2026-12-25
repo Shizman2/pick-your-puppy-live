@@ -13,6 +13,16 @@ import {
   isFirstKeywordTextInWindow,
   isFirstVisitorInWindow,
   FUNNEL_ALERT_WINDOW_MS,
+  visitorCooldownElapsed,
+  isComplianceKeyword,
+  buildSmsReplyNotification,
+  heldByCooldown,
+  wantsEmailBackup,
+  ownerEmailAllowed,
+  pushStatusLabel,
+  emailStatusLabel,
+  EVENT_TYPE_LABEL,
+  EMAIL_BACKUP_TYPES,
 } from "./adminNotifications";
 import type { AdminNotificationPreferencesRow } from "./pushTypes";
 
@@ -96,7 +106,7 @@ describe("preferences", () => {
     assert.equal(adminWantsEvent(undefined, "webinar_registration"), true);
   });
 
-  it("webinar registrations and keyword leads have no switch yet, so they always send", () => {
+  it("before migration 049 (columns absent) the new types are on, whatever the other switches say", () => {
     const allOff = prefs({
       notify_reservation_requests: false,
       notify_puppy_finder_requests: false,
@@ -107,6 +117,16 @@ describe("preferences", () => {
     });
     assert.equal(adminWantsEvent(allOff, "webinar_registration"), true);
     assert.equal(adminWantsEvent(allOff, "keyword_lead"), true);
+    assert.equal(adminWantsEvent(allOff, "sms_reply"), true);
+  });
+
+  it("after migration 049 each new type follows its own switch", () => {
+    assert.equal(adminWantsEvent(prefs({ notify_webinar_registrations: false }), "webinar_registration"), false);
+    assert.equal(adminWantsEvent(prefs({ notify_webinar_registrations: false }), "puppy_finder_request"), true);
+    assert.equal(adminWantsEvent(prefs({ notify_keyword_leads: false }), "keyword_lead"), false);
+    assert.equal(adminWantsEvent(prefs({ notify_sms_replies: false }), "sms_reply"), false);
+    assert.equal(adminWantsEvent(prefs({ notify_sms_replies: false }), "keyword_lead"), true);
+    assert.equal(adminWantsEvent(prefs({ notify_webinar_registrations: true }), "webinar_registration"), true);
   });
 });
 
@@ -196,5 +216,98 @@ describe("landing page visitor alerts", () => {
     assert.equal(n.tag, "funnel_visitor:2026-12-25T10:15:00.000Z");
     assert.equal(buildFunnelVisitorNotification({ utmSource: null, utmCampaign: null, otherRecentVisitors: 0, windowStart: "x" }).body, "Someone just visited your Puppy Plugs funnel.");
     assert.ok(buildFunnelVisitorNotification({ utmSource: null, utmCampaign: null, otherRecentVisitors: 1, windowStart: "x" }).body.endsWith("1 other new visitor in the last 15 minutes."));
+  });
+});
+
+describe("webinar registration source label", () => {
+  it("adds the campaign when known, nothing otherwise", () => {
+    const n = buildInquiryNotification({ inquiryType: "pypl", body: {}, firstName: "Jane", contactId: "c", inquiryId: "i", sourceLabel: "facebook · pypl-jan" })!;
+    assert.equal(n.payload.body, "Jane registered for Pick Your Puppy Live (facebook · pypl-jan).");
+    assert.equal(buildInquiryNotification({ inquiryType: "pypl", body: {}, firstName: "Jane", contactId: "c", inquiryId: "i", sourceLabel: null })!.payload.body, "Jane registered for Pick Your Puppy Live.");
+    const other = buildInquiryNotification({ inquiryType: "puppy_finder", body: {}, firstName: "Jane", contactId: "c", inquiryId: "i", sourceLabel: "facebook" })!;
+    assert.ok(!other.payload.body.includes("facebook"));
+  });
+});
+
+describe("strict visitor cooldown", () => {
+  it("elapsed only after a full 15 minutes", () => {
+    assert.equal(visitorCooldownElapsed("1970-01-01T00:00:00.000Z", "2026-12-26T15:00:00.000Z"), true);
+    assert.equal(visitorCooldownElapsed("2026-12-26T15:00:00.000Z", "2026-12-26T15:14:59.999Z"), false);
+    assert.equal(visitorCooldownElapsed("2026-12-26T15:00:00.000Z", "2026-12-26T15:15:00.000Z"), true);
+  });
+  it("message says 'since the last alert' under the strict cooldown", () => {
+    const n = buildFunnelVisitorNotification({ utmSource: null, utmCampaign: null, otherRecentVisitors: 3, sinceLastAlert: true, windowStart: "2026-12-26T15:15:00.000Z" });
+    assert.ok(n.body.endsWith("3 other new visitors since the last alert."));
+  });
+});
+
+describe("text reply notifications", () => {
+  it("STOP/HELP-type words, in any case or punctuation; ordinary replies are not", () => {
+    for (const w of ["STOP", "stop", " Stop. ", "STOP ALL", "stop-all", "Unsubscribe!", "cancel", "END", "quit", "HELP", "info", "START", "unstop", "opt out"]) {
+      assert.equal(isComplianceKeyword(w), true, w);
+    }
+    for (const w of ["yes", "Stop by tomorrow?", "help me pick a puppy", "is the puppy still available", "", "PUPPY"]) {
+      assert.equal(isComplianceKeyword(w), false, w);
+    }
+  });
+
+  it("push: first name only for a contact, nothing identifying for an unknown number", () => {
+    const known = buildSmsReplyNotification({ notificationId: "n1", contactId: "c1", contactFirstName: "Jane", fingerprint: "f".repeat(64) });
+    assert.equal(known.eventType, "sms_reply");
+    assert.equal(known.payload.body, "New text from Jane.");
+    assert.equal(known.payload.url, "/admin/contacts/c1");
+    assert.equal(known.payload.tag, `sms_reply:${"f".repeat(24)}`);
+    const unknown = buildSmsReplyNotification({ notificationId: "n2", contactId: null, contactFirstName: "Jane", fingerprint: "a" });
+    assert.equal(unknown.payload.body, "New text from an unknown number.");
+    assert.equal(unknown.payload.url, "/admin/notifications#n-n2");
+    assert.equal(buildSmsReplyNotification({ notificationId: "n", contactId: "c", contactFirstName: null, fingerprint: "a" }).payload.body, "New text from a contact.");
+  });
+
+  it("cooldown: held back only by an earlier (or same-instant, lower id) alert", () => {
+    const mine = { id: "b", created_at: "2026-12-26T15:01:00.000Z" };
+    assert.equal(heldByCooldown([], mine), false);
+    assert.equal(heldByCooldown([{ id: "a", created_at: "2026-12-26T15:00:00.000Z" }], mine), true);
+    assert.equal(heldByCooldown([{ id: "c", created_at: "2026-12-26T15:02:00.000Z" }], mine), false);
+    assert.equal(heldByCooldown([{ id: "a", created_at: mine.created_at }], mine), true);
+    assert.equal(heldByCooldown([{ id: "c", created_at: mine.created_at }], mine), false);
+    assert.equal(heldByCooldown([mine], mine), false);
+  });
+
+  it("two texts arriving together: exactly one pushes", () => {
+    const x = { id: "x", created_at: "2026-12-26T15:00:00.000Z" };
+    const y = { id: "y", created_at: "2026-12-26T15:00:00.000Z" };
+    assert.deepEqual([x, y].filter((m) => !heldByCooldown([x, y], m)).map((m) => m.id), ["x"]);
+  });
+});
+
+describe("backup email rules", () => {
+  it("only when switched on, for leads/texts, and no device got the push", () => {
+    for (const pushStatus of ["failed", "no_devices", "not_configured"]) assert.equal(wantsEmailBackup({ enabled: true, eventType: "webinar_registration", pushStatus }), true, pushStatus);
+    for (const pushStatus of ["sent", "disabled", "cooldown", "skipped", "pending"]) assert.equal(wantsEmailBackup({ enabled: true, eventType: "webinar_registration", pushStatus }), false, pushStatus);
+    assert.equal(wantsEmailBackup({ enabled: false, eventType: "webinar_registration", pushStatus: "failed" }), false);
+    assert.equal(wantsEmailBackup({ enabled: true, eventType: "funnel_visitor", pushStatus: "failed" }), false);
+    assert.ok(EMAIL_BACKUP_TYPES.has("sms_reply") && EMAIL_BACKUP_TYPES.has("keyword_lead") && !EMAIL_BACKUP_TYPES.has("funnel_visitor"));
+  });
+
+  it("quota: own cap of 10 a day, and never into the 25% customer reserve", () => {
+    assert.equal(ownerEmailAllowed({ ownerSentLast24h: 0, totalSentLast24h: 0, dailyLimit: 100 }), true);
+    assert.equal(ownerEmailAllowed({ ownerSentLast24h: 9, totalSentLast24h: 0, dailyLimit: 100 }), true);
+    assert.equal(ownerEmailAllowed({ ownerSentLast24h: 10, totalSentLast24h: 0, dailyLimit: 100 }), false);
+    assert.equal(ownerEmailAllowed({ ownerSentLast24h: 0, totalSentLast24h: 74, dailyLimit: 100 }), true);
+    assert.equal(ownerEmailAllowed({ ownerSentLast24h: 0, totalSentLast24h: 75, dailyLimit: 100 }), false);
+    assert.equal(ownerEmailAllowed({ ownerSentLast24h: 0, totalSentLast24h: 2999, dailyLimit: 3000 }), false);
+  });
+});
+
+describe("history labels", () => {
+  it("every event type has a label; statuses read plainly", () => {
+    for (const t of ["webinar_registration", "puppy_finder_request", "puppy_inquiry", "reservation_request", "contact_message", "puppy_finder_selection", "keyword_lead", "sms_reply", "funnel_visitor"] as const) {
+      assert.ok(EVENT_TYPE_LABEL[t]);
+    }
+    assert.equal(pushStatusLabel("sent", 1), "Pushed to 1 device");
+    assert.equal(pushStatusLabel("sent", 2), "Pushed to 2 devices");
+    assert.equal(pushStatusLabel("cooldown", 0), "Not pushed (3-minute cooldown for this contact)");
+    assert.equal(emailStatusLabel(null), null);
+    assert.equal(emailStatusLabel("limit_reached"), "Backup email skipped (daily email limit)");
   });
 });

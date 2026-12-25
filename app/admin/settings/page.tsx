@@ -1,5 +1,6 @@
 import AdminSidebar from "../../../components/admin/layout/AdminSidebar";
 import NotificationSettingsClient from "../../../components/admin/settings/NotificationSettingsClient";
+import { ownerNotificationsReady } from "../../../lib/ownerNotifications";
 import SellerSettingsClient from "../../../components/admin/settings/SellerSettingsClient";
 import AffiliateProgramSettingsClient from "../../../components/admin/settings/AffiliateProgramSettingsClient";
 import { createAdminClient } from "../../../lib/supabase/admin";
@@ -31,6 +32,11 @@ export default async function SettingsPage() {
   let subscriptions: PushSubscriptionRow[] = [];
   let preferences: AdminNotificationPreferencesRow | null = null;
   let loadError: string | null = null;
+  // Step B settings (switches for webinar registrations, PUPPY leads, text
+  // messages, backup email) only appear once migration 049 is applied.
+  let stepBReady = false;
+  // Only whether it's set - the address itself is never shown or sent to the browser.
+  const backupEmailConfigured = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((process.env.OWNER_ALERT_EMAIL || "").trim());
 
   if (user) {
     try {
@@ -49,6 +55,7 @@ export default async function SettingsPage() {
 
       subscriptions = (subsData || []) as PushSubscriptionRow[];
       preferences = (prefsData as AdminNotificationPreferencesRow | null) || null;
+      stepBReady = await ownerNotificationsReady();
     } catch (err) {
       loadError = err instanceof Error ? err.message : "Unknown error loading notification settings.";
     }
@@ -78,7 +85,12 @@ export default async function SettingsPage() {
             </p>
           </div>
         ) : (
-          <NotificationSettingsClient subscriptions={subscriptions} preferences={preferences} />
+          <NotificationSettingsClient
+            subscriptions={subscriptions}
+            preferences={preferences}
+            stepBReady={stepBReady}
+            backupEmailConfigured={backupEmailConfigured}
+          />
         )}
       </div>
     </AdminSidebar>

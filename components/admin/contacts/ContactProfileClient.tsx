@@ -17,6 +17,7 @@ import {
 import ContactActivities from "./ContactActivities";
 import PuppyFinderProposalsCard from "./PuppyFinderProposalsCard";
 import AffiliateReferralCard from "./AffiliateReferralCard";
+import LeadSourceCard from "./LeadSourceCard";
 
 const STATUS_OPTIONS: ContactStatus[] = [
   "new",
@@ -234,6 +235,7 @@ export default function ContactProfileClient({ profile }: { profile: ContactProf
       </div>
 
       <AffiliateReferralCard history={profile.affiliateAttribution} />
+      <LeadSourceCard items={profile.leadSources} />
 
       {/* Editable status controls */}
       <div className="profile-card">

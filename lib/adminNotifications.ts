@@ -24,13 +24,12 @@ export function sanitizeForNotification(value: string | null | undefined, maxLen
 
 /**
  * Whether an admin's preferences allow this event type. No preferences row
- * yet = defaults (everything on); an event type with no switch yet is
- * always sent.
+ * yet = defaults (everything on); a switch whose column doesn't exist yet
+ * (migration 049 not applied) counts as on.
  */
 export function adminWantsEvent(prefs: AdminNotificationPreferencesRow | undefined, eventType: NotificationEventType): boolean {
-  const key = NOTIFICATION_PREFERENCE_KEY[eventType];
-  if (key === null) return true;
-  return prefs ? prefs[key] : true;
+  const value = prefs?.[NOTIFICATION_PREFERENCE_KEY[eventType]];
+  return typeof value === "boolean" ? value : true;
 }
 
 const contactUrl = (contactId: string) => `/admin/contacts/${contactId}`;
@@ -46,6 +45,8 @@ export function buildInquiryNotification(input: {
   firstName: string;
   contactId: string;
   inquiryId: string;
+  /** Short campaign label for webinar registrations, e.g. "facebook · pypl-jan" (see lib/leadSource.ts). */
+  sourceLabel?: string | null;
 }): AdminNotification | null {
   const { inquiryType, body, contactId, inquiryId } = input;
   const url = contactUrl(contactId);
@@ -57,7 +58,7 @@ export function buildInquiryNotification(input: {
       eventType: "webinar_registration",
       payload: {
         title: "New Webinar Registration",
-        body: `${name} registered for Pick Your Puppy Live.`,
+        body: `${name} registered for Pick Your Puppy Live${input.sourceLabel ? ` (${sanitizeForNotification(input.sourceLabel, 60)})` : ""}.`,
         url,
         tag: tag("webinar_registration"),
       },
@@ -170,19 +171,30 @@ export function isFirstVisitorInWindow(earliest: { id: string } | null, visitorI
   return !earliest || earliest.id === visitorId;
 }
 
+/**
+ * Strict cooldown (migration 049): the next visitor alert may be claimed
+ * once 15 minutes have passed since the last one.
+ */
+export function visitorCooldownElapsed(lastSentAt: string, nowIso: string): boolean {
+  return Date.parse(nowIso) - Date.parse(lastSentAt) >= FUNNEL_ALERT_WINDOW_MS;
+}
+
 /** Only included when the data actually exists - never shown as "Unknown"/blank. */
 export function buildFunnelVisitorNotification(input: {
   utmSource: string | null;
   utmCampaign: string | null;
-  /** Other new visitors in the 15 minutes before this one (not alerted individually). */
+  /** Other new visitors not alerted individually (in the last 15 minutes, or since the last alert). */
   otherRecentVisitors: number;
+  /** true = otherRecentVisitors counts since the previous alert (strict cooldown). */
+  sinceLastAlert?: boolean;
   windowStart: string;
 }): PushNotificationPayload {
   const lines = ["Someone just visited your Puppy Plugs funnel."];
   if (input.utmSource) lines.push(`Source: ${input.utmSource}`);
   if (input.utmCampaign) lines.push(`Campaign: ${input.utmCampaign}`);
   if (input.otherRecentVisitors > 0) {
-    lines.push(`${input.otherRecentVisitors} other new visitor${input.otherRecentVisitors === 1 ? "" : "s"} in the last 15 minutes.`);
+    const n = input.otherRecentVisitors;
+    lines.push(`${n} other new visitor${n === 1 ? "" : "s"} ${input.sinceLastAlert ? "since the last alert" : "in the last 15 minutes"}.`);
   }
   return {
     title: "New Funnel Visitor",
@@ -190,4 +202,160 @@ export function buildFunnelVisitorNotification(input: {
     url: "/admin/analytics",
     tag: `funnel_visitor:${input.windowStart}`,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Text replies (Roezan message.receive, any text that isn't a keyword)
+// ---------------------------------------------------------------------------
+
+/** One push per contact (or unknown number) per 3 minutes; every text is still recorded. */
+export const SMS_REPLY_COOLDOWN_MS = 3 * 60 * 1000;
+
+/**
+ * Carrier/compliance keywords Roezan answers itself (opt-out, opt-in, help).
+ * They're recorded on the contact and in the history, but never pushed.
+ */
+const COMPLIANCE_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "OPTOUT", "REVOKE", "HELP", "INFO", "START", "UNSTOP"]);
+
+export function isComplianceKeyword(text: string): boolean {
+  const word = text
+    .normalize("NFKC")
+    .trim()
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+    .replace(/[\s-]+/g, "")
+    .toUpperCase();
+  return COMPLIANCE_WORDS.has(word);
+}
+
+/**
+ * Push for a text reply. Never includes the message itself (it would show
+ * on the lock screen) or any digits of the number: just the first name of a
+ * known contact. In-app history shows the rest.
+ */
+export function buildSmsReplyNotification(input: {
+  notificationId: string;
+  contactId: string | null;
+  contactFirstName: string | null;
+  fingerprint: string;
+}): AdminNotification {
+  const name = sanitizeForNotification(input.contactFirstName, 40);
+  return {
+    eventType: "sms_reply",
+    payload: {
+      title: "New Text Message",
+      body: input.contactId ? `New text from ${name || "a contact"}.` : "New text from an unknown number.",
+      url: input.contactId ? contactUrl(input.contactId) : `/admin/notifications#n-${input.notificationId}`,
+      tag: `sms_reply:${input.fingerprint.slice(0, 24)}`,
+    },
+  };
+}
+
+/**
+ * Per-contact cooldown for text replies. `others` = the same contact's
+ * other alert rows from the cooldown window that weren't themselves held
+ * back by it. This text is held back if any of them came first. Both rows
+ * are written before either looks, so of two texts arriving together
+ * exactly one pushes; after a quiet 3 minutes the next text pushes again.
+ */
+export function heldByCooldown(
+  others: { id: string; created_at: string }[],
+  mine: { id: string; created_at: string },
+): boolean {
+  return others.some((o) => o.id !== mine.id && (o.created_at < mine.created_at || (o.created_at === mine.created_at && o.id < mine.id)));
+}
+
+// ---------------------------------------------------------------------------
+// Backup email
+// ---------------------------------------------------------------------------
+
+/** Event types that may get a backup email: real leads and text replies, never visitors. */
+export const EMAIL_BACKUP_TYPES: ReadonlySet<NotificationEventType> = new Set([
+  "webinar_registration",
+  "puppy_finder_request",
+  "puppy_inquiry",
+  "reservation_request",
+  "contact_message",
+  "puppy_finder_selection",
+  "keyword_lead",
+  "sms_reply",
+]);
+
+/** Push outcomes where no device received the alert. */
+const UNDELIVERED = new Set(["failed", "no_devices", "not_configured"]);
+
+/** At most this many owner alert emails in any 24 hours. */
+export const OWNER_EMAIL_DAILY_CAP = 10;
+/** Share of the Resend daily limit kept for customer emails (confirmations, reminders, invitations). */
+export const CUSTOMER_EMAIL_RESERVE = 0.25;
+
+/**
+ * Backup email only when it is switched on (default off), the event is a
+ * lead or text reply, and every push attempt failed (or there's no device
+ * to push to) - never when a device got it, the switch for that type is
+ * off, or the cooldown held it back.
+ */
+export function wantsEmailBackup(input: { enabled: boolean; eventType: NotificationEventType; pushStatus: string }): boolean {
+  return input.enabled && EMAIL_BACKUP_TYPES.has(input.eventType) && UNDELIVERED.has(input.pushStatus);
+}
+
+/**
+ * Quota safeguard: send only while owner emails are under their own daily
+ * cap AND all emails from this Resend account in the last 24 hours
+ * (customer + owner) leave the customer reserve untouched.
+ */
+export function ownerEmailAllowed(input: { ownerSentLast24h: number; totalSentLast24h: number; dailyLimit: number }): boolean {
+  const ceiling = Math.floor(input.dailyLimit * (1 - CUSTOMER_EMAIL_RESERVE));
+  return input.ownerSentLast24h < OWNER_EMAIL_DAILY_CAP && input.totalSentLast24h < ceiling;
+}
+
+// ---------------------------------------------------------------------------
+// History page labels
+// ---------------------------------------------------------------------------
+
+export const EVENT_TYPE_LABEL: Record<NotificationEventType, string> = {
+  webinar_registration: "Webinar Registration",
+  puppy_finder_request: "Puppy Finder",
+  puppy_inquiry: "Puppy Inquiry",
+  reservation_request: "Reservation",
+  contact_message: "Contact Form",
+  puppy_finder_selection: "Puppy Selected",
+  keyword_lead: "PUPPY Text Lead",
+  sms_reply: "Text Message",
+  funnel_visitor: "Landing Page Visitor",
+};
+
+export function pushStatusLabel(status: string, sent: number): string {
+  switch (status) {
+    case "sent":
+      return `Pushed to ${sent} device${sent === 1 ? "" : "s"}`;
+    case "failed":
+      return "Push failed on every device";
+    case "no_devices":
+      return "No devices registered";
+    case "not_configured":
+      return "Push not available";
+    case "disabled":
+      return "Not pushed (switched off in Settings)";
+    case "cooldown":
+      return "Not pushed (3-minute cooldown for this contact)";
+    case "skipped":
+      return "Not pushed (answered automatically by Roezan)";
+    default:
+      return "Sending…";
+  }
+}
+
+export function emailStatusLabel(status: string | null): string | null {
+  switch (status) {
+    case "sent":
+      return "Backup email sent";
+    case "failed":
+      return "Backup email failed";
+    case "not_configured":
+      return "Backup email not set up (OWNER_ALERT_EMAIL)";
+    case "limit_reached":
+      return "Backup email skipped (daily email limit)";
+    default:
+      return null;
+  }
 }

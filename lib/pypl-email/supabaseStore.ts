@@ -194,8 +194,21 @@ export class SupabaseEmailStore implements EmailStore {
     // A count-only (HEAD) request on a missing table returns no error and a
     // null count, so treat null as a failure rather than "zero sent".
     if (error || count === null) throw new Error(`pypl_email_sends count failed: ${error?.message || "no count returned (table missing?)"}`);
-    // Invitations use the same Resend account, so they count toward the same limit.
-    return count + (await countInvitationsSentSince(since));
+    // Invitations and owner alert emails use the same Resend account, so they count toward the same limit.
+    return count + (await countInvitationsSentSince(since)) + (await this.countOwnerAlertEmailsSentSince(since));
+  }
+
+  /**
+   * Owner backup emails (lib/ownerNotifications.ts, migration 049). 0 when
+   * that table doesn't exist yet; they're capped at a handful a day anyway.
+   */
+  private async countOwnerAlertEmailsSentSince(since: Date): Promise<number> {
+    const { count, error } = await this.db
+      .from("owner_notifications")
+      .select("id", { count: "exact", head: true })
+      .eq("email_status", "sent")
+      .gte("created_at", since.toISOString());
+    return error || count === null ? 0 : count;
   }
 
   async claim({ show, recipient, kind, now }: ClaimInput, opts: { maxAttempts: number; staleAfterMs: number }) {

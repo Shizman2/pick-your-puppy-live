@@ -3,7 +3,7 @@ import { createAdminClient } from "../../../../lib/supabase/admin";
 import { isNonProductionEnvironmentServer } from "../../../../lib/analytics/environment";
 import { isLikelyBot } from "../../../../lib/analytics/botDetection";
 import { LANDING_ALLOWED_ORIGINS, LANDING_TEST_ID_PREFIX, MAX_LANDING_VISITOR_ID_LENGTH } from "../../../../lib/analytics/constants";
-import { sendPushToAdmins } from "../../../../lib/push";
+import { claimVisitorAlert, notifyOwner } from "../../../../lib/ownerNotifications";
 import {
   buildFunnelVisitorNotification,
   FUNNEL_ALERT_WINDOW_MS,
@@ -16,12 +16,17 @@ export const dynamic = "force-dynamic";
 type AdminClient = ReturnType<typeof createAdminClient>;
 
 /**
- * Visitor alerts are limited to one per 15-minute window (:00, :15, :30,
- * :45): the first new visitor of a window alerts immediately, later ones in
- * that window are recorded as usual but don't alert. Decided from
- * landing_visitors itself (the earliest real visitor of the window), so it
- * holds across server instances without any extra state. Returns null when
- * this visitor shouldn't alert.
+ * Visitor alerts: at most one per 15 minutes. Every visitor is still
+ * recorded; only the push is limited. Returns null when this visitor
+ * shouldn't alert.
+ *
+ * Strict cooldown (migration 049): the first new visitor after 15 quiet
+ * minutes claims the alert immediately (compare-and-set in
+ * owner_notification_state, so concurrent instances can't both send); the
+ * alert counts the visitors held back since the previous one.
+ *
+ * Without migration 049: one per clock quarter-hour (:00, :15, :30, :45) -
+ * the first new visitor of a window alerts, decided from landing_visitors.
  */
 async function funnelVisitorAlertFor(
   admin: AdminClient,
@@ -30,8 +35,25 @@ async function funnelVisitorAlertFor(
   utmSource: string | null,
   utmCampaign: string | null
 ) {
-  const windowStart = funnelAlertWindowStart(nowIso);
   const notTest = `${LANDING_TEST_ID_PREFIX}%`;
+
+  const claim = await claimVisitorAlert(nowIso);
+  if (claim.status === "cooldown") return null;
+  if (claim.status === "claimed") {
+    // Visitors held back since the previous alert (they all arrived within
+    // its 15 minutes, so the window bound only matters for the very first).
+    const fifteenAgo = Date.parse(nowIso) - FUNNEL_ALERT_WINDOW_MS;
+    const since = new Date(Math.max(Date.parse(claim.previousSentAt), fifteenAgo)).toISOString();
+    const { count } = await admin
+      .from("landing_visitors")
+      .select("id", { count: "exact", head: true })
+      .gte("first_seen_at", since)
+      .lt("first_seen_at", nowIso)
+      .not("id", "like", notTest);
+    return buildFunnelVisitorNotification({ utmSource, utmCampaign, otherRecentVisitors: count ?? 0, sinceLastAlert: true, windowStart: nowIso });
+  }
+
+  const windowStart = funnelAlertWindowStart(nowIso);
 
   const { data: earliest, error } = await admin
     .from("landing_visitors")
@@ -178,8 +200,8 @@ export async function POST(request: NextRequest) {
 
   // Admin push notification - only ever for a unique landing visitor
   // (only on the branch that just inserted a brand-new row above), never
-  // on a repeat page view, refresh, or losing race; and of those, only the
-  // first of each 15-minute window (see funnelVisitorAlertFor). Never
+  // on a repeat page view, refresh, or losing race; and of those, at most
+  // one per 15 minutes (see funnelVisitorAlertFor). Never
   // allowed to affect this response either way - tracking has already
   // fully succeeded by this point regardless of whether the push does.
   // Skipped for ?pp_test=1 verification visits (id prefixed "test_" -
@@ -189,7 +211,9 @@ export async function POST(request: NextRequest) {
   if (isNewUniqueVisitor && !landingVisitorId.startsWith(LANDING_TEST_ID_PREFIX)) {
     try {
       const notification = await funnelVisitorAlertFor(admin, landingVisitorId, nowIso, utmSource, utmCampaign);
-      if (notification) await sendPushToAdmins("funnel_visitor", notification);
+      if (notification) {
+        await notifyOwner({ eventType: "funnel_visitor", eventKey: `visitor:${landingVisitorId}`, payload: notification });
+      }
     } catch (err) {
       console.error("[analytics] funnel visitor push failed:", err);
     }

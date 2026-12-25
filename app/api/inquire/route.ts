@@ -12,8 +12,9 @@ import { recordPyplMarketingConsent } from "../../../lib/marketing-sms";
 import { attachClickAttributionToContact, AFFILIATE_CLICK_COOKIE } from "../../../lib/affiliateAttribution";
 import { linkFavoritesToContact } from "../../../lib/favorites";
 import { calculateScoreBump, clampScore } from "../../../lib/leadScore";
-import { sendPushToAdmins } from "../../../lib/push";
+import { notifyOwner } from "../../../lib/ownerNotifications";
 import { buildInquiryNotification } from "../../../lib/adminNotifications";
+import { leadSourceLabel, parseLeadSource } from "../../../lib/leadSource";
 import { syncInquiryToGHL } from "../../../lib/ghl";
 import { recordAnalyticsEvent } from "../../../lib/analytics/ingest";
 import { ANALYTICS_VISITOR_COOKIE, ANALYTICS_SESSION_COOKIE } from "../../../lib/analytics/constants";
@@ -415,10 +416,20 @@ export async function POST(request: NextRequest) {
   // this is the one place notifications are triggered (no risk of the
   // same submission firing more than one push). Sent immediately for
   // every type, webinar registrations included; tagged with this inquiry
-  // so it never replaces an earlier notification on the device.
-  const notification = buildInquiryNotification({ inquiryType, body, firstName, contactId: contact.id, inquiryId });
+  // so it never replaces an earlier notification on the device. Recorded
+  // in the notification history once per inquiry (lib/ownerNotifications).
+  const notification = buildInquiryNotification({
+    inquiryType,
+    body,
+    firstName,
+    contactId: contact.id,
+    inquiryId,
+    sourceLabel: inquiryType === "pypl" ? leadSourceLabel(parseLeadSource(body.sourceUrl)) : null,
+  });
   if (notification) {
-    await bestEffort("admin push", () => sendPushToAdmins(notification.eventType, notification.payload));
+    await bestEffort("admin push", () =>
+      notifyOwner({ ...notification, eventKey: `inquiry:${inquiryId}`, contactId: contact.id })
+    );
   }
 
   // 8. Best-effort GHL sync - see lib/ghl.ts for why this exists

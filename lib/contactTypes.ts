@@ -1,3 +1,4 @@
+import type { LeadSourceItem } from "./leadSourceData";
 import type { KeywordActivity } from "./keywordActivity";
 import type { ActivityRow } from "./activityTypes";
 import type { PuppyFinderProposalRow } from "./puppyFinderTypes";
@@ -115,4 +116,6 @@ export interface ContactProfileData {
   puppyFinderProposals: PuppyFinderProposalRow[];
   puppyFinderInquiries: PuppyFinderInquiryOption[];
   affiliateAttribution: ContactAttributionHistoryItem[];
+  /** Where their form submissions came from (lib/leadSourceData.ts); empty when unknown. */
+  leadSources: LeadSourceItem[];
 }
