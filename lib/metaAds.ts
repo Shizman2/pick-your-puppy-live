@@ -91,13 +91,28 @@ export function getMetaAccount(cfg: MetaConfig) {
 }
 
 export type MetaCampaign = { id: string; name: string; status: string; effective_status: string; objective?: string; start_time?: string; stop_time?: string };
-/** All campaigns, including paused/archived/deleted ones that may still carry spend. */
-export function getMetaCampaigns(cfg: MetaConfig) {
-  return metaGetAll<MetaCampaign>(cfg, `act_${cfg.accountId}/campaigns`, {
-    fields: "id,name,status,effective_status,objective,start_time,stop_time",
-    effective_status: JSON.stringify(["ACTIVE", "PAUSED", "ARCHIVED", "DELETED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES", "PENDING_REVIEW", "DISAPPROVED", "PREAPPROVED", "PENDING_BILLING_INFO"]),
-    limit: "100",
-  });
+/**
+ * Campaigns with their real Meta status, from two requests verified on
+ * production (2026-12-25):
+ *   1. no status filter - every campaign that isn't archived or deleted
+ *      (active, paused, in review, with issues, ...);
+ *   2. effective_status ["ARCHIVED"] - archived campaigns, which can still
+ *      carry spend in a past date range.
+ * DELETED is never requested: Meta rejects it on this endpoint
+ * (100/1815001 "Cannot Request for Deleted Objects").
+ */
+export async function getMetaCampaigns(cfg: MetaConfig): Promise<MetaResult<MetaCampaign[]>> {
+  const path = `act_${cfg.accountId}/campaigns`;
+  const fields = "id,name,status,effective_status,objective,start_time,stop_time";
+  const [current, archived] = await Promise.all([
+    metaGetAll<MetaCampaign>(cfg, path, { fields, limit: "100" }),
+    metaGetAll<MetaCampaign>(cfg, path, { fields, effective_status: JSON.stringify(["ARCHIVED"]), limit: "100" }),
+  ]);
+  if (!current.ok) return current;
+  if (!archived.ok) return archived;
+  const byId = new Map<string, MetaCampaign>();
+  for (const c of [...current.data, ...archived.data]) if (!byId.has(c.id)) byId.set(c.id, c);
+  return { ok: true, data: [...byId.values()] };
 }
 
 export type MetaDailySpend = { campaign_id: string; campaign_name: string; spend: string; impressions?: string; clicks?: string; date_start: string; date_stop: string };

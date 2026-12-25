@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { getMetaAccount, getMetaDailySpend, metaAdsConfig, spendToCents } from "./metaAds";
+import { getMetaAccount, getMetaCampaigns, getMetaDailySpend, metaAdsConfig, spendToCents } from "./metaAds";
 
 const TOKEN = "EAAtesttoken123456";
 const realFetch = globalThis.fetch;
@@ -85,6 +85,28 @@ test("insights follow paging and request daily campaign rows", async () => {
   assert.equal(u.searchParams.get("time_increment"), "1");
   assert.deepEqual(JSON.parse(u.searchParams.get("time_range")!), { since: "2026-12-01", until: "2026-12-25" });
   assert.equal(new URL(calls[1].url).searchParams.get("after"), "X");
+});
+
+test("campaigns: unfiltered list + archived, merged; never requests DELETED", async () => {
+  respond((n: number) =>
+    n === 1
+      ? { data: [{ id: "1", name: "Comeback", status: "ACTIVE", effective_status: "ACTIVE" }, { id: "2", name: "Q4", status: "PAUSED", effective_status: "PAUSED" }] }
+      : { data: [{ id: "3", name: "Old", status: "ARCHIVED", effective_status: "ARCHIVED" }] },
+  );
+  const r = await getMetaCampaigns(metaAdsConfig()!);
+  assert.equal(r.ok, true);
+  if (r.ok) assert.deepEqual(r.data.map((c) => [c.id, c.effective_status]), [["1", "ACTIVE"], ["2", "PAUSED"], ["3", "ARCHIVED"]]);
+  assert.equal(calls.length, 2);
+  assert.equal(new URL(calls[0].url).searchParams.get("effective_status"), null);
+  assert.equal(new URL(calls[1].url).searchParams.get("effective_status"), JSON.stringify(["ARCHIVED"]));
+  assert.ok(calls.every((c) => !(new URL(c.url).searchParams.get("effective_status") || "").includes("DELETED")));
+});
+
+test("campaigns: an error on either request is reported, not hidden", async () => {
+  respond((n: number) => (n === 2 ? { error: { message: "expired", code: 190, type: "OAuthException" } } : { data: [] }));
+  const r = await getMetaCampaigns(metaAdsConfig()!);
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.equal(r.error.code, 190);
 });
 
 test("spendToCents", () => {

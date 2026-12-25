@@ -96,7 +96,7 @@ const cachedMetaCampaigns = unstable_cache(
   { revalidate: META_CACHE_SECONDS },
 );
 
-/** Spend per campaign over [since, until] (account-timezone calendar days, inclusive). */
+/** Spend per campaign over [since, until] (calendar days, inclusive; Meta buckets them in the ad account's time zone). */
 const cachedMetaSpend = unstable_cache(
   async (_accountId: string, since: string, until: string): Promise<MetaCampaignSpend[]> => {
     const cfg = metaAdsConfig();
@@ -136,8 +136,7 @@ function describeMetaError(e: MetaError): string {
 
 /**
  * Ad spend for [start, end) from every source, with Meta's state:
- * Meta Ads spend (automatic, by campaign, in the ad account's own time
- * zone) + manual Ad Spend entries, where manual "Meta" entries are left
+ * Meta Ads spend (automatic, by campaign, for the period's calendar days) + manual Ad Spend entries, where manual "Meta" entries are left
  * out while Meta is connected so nothing is counted twice. If Meta can't
  * be reached, manual entries (Meta ones included) are used instead and
  * the state says why. Never throws.
@@ -148,8 +147,14 @@ export async function getCombinedAdSpend(start: Date, end: Date): Promise<Combin
   if (!cfg) return combineAdSpend(await manualP, { state: "not_configured" });
   try {
     const timezone = await cachedMetaAccountTimezone(cfg.accountId);
-    const since = businessLocalDateString(start, timezone);
-    const until = businessLocalDateString(new Date(end.getTime() - 1), timezone);
+    // Meta's daily buckets are calendar days in the ad account's time zone
+    // (America/Los_Angeles here). The dashboards' periods are business-local
+    // (New York) calendar days, so request those same calendar dates - the
+    // way Ads Manager shows them - rather than converting the instants (New
+    // York midnight is the previous evening in Los Angeles, which would add
+    // a whole extra day: "Today" would include all of yesterday).
+    const since = businessLocalDateString(start);
+    const until = businessLocalDateString(new Date(end.getTime() - 1));
     const [spend, campaigns, manual] = await Promise.all([
       until < since ? Promise.resolve([]) : cachedMetaSpend(cfg.accountId, since, until),
       cachedMetaCampaigns(cfg.accountId),

@@ -61,6 +61,9 @@ const healthyMeta = (url: URL) => {
         ],
       },
     };
+  // Real production behaviour (2026-12-25): DELETED in the status filter is rejected.
+  if (url.pathname.endsWith("/campaigns") && (url.searchParams.get("effective_status") || "").includes("DELETED"))
+    return { status: 400, body: { error: { message: "Invalid parameter", code: 100, error_subcode: 1815001, type: "OAuthException", error_user_title: "Cannot Request for Deleted Objects" } } };
   if (url.pathname.endsWith("/campaigns")) return { body: { data: [{ id: "120253179928730660", name: "PYPL - Comeback", status: "ACTIVE", effective_status: "ACTIVE" }] } };
   return { body: { id: "act_1", name: "A", currency: "USD", timezone_name: "America/New_York", account_status: 1 } };
 };
@@ -101,12 +104,20 @@ describe("getCombinedAdSpend", () => {
     assert.equal(await getAdSpendTotal(start, end), 9510);
   });
 
-  it("dates follow the ad account's own time zone", async () => {
+  it("requests the dashboard's own calendar days even when the ad account is on Los Angeles time", async () => {
     fakeMeta((url) => (url.pathname.endsWith("/insights") || url.pathname.endsWith("/campaigns") ? healthyMeta(url) : { body: { timezone_name: "America/Los_Angeles", account_status: 1 } }));
-    await getCombinedAdSpend(start, end);
+    const r = await getCombinedAdSpend(start, end);
     const insights = metaCalls.find((c) => c.url.pathname.endsWith("/insights"))!;
-    // Dec 24 00:00 New York = Dec 23 21:00 Los Angeles
-    assert.deepEqual(JSON.parse(insights.url.searchParams.get("time_range")!), { since: "2026-12-23", until: "2026-12-25" });
+    // Dec 24 00:00 New York is Dec 23 21:00 in Los Angeles - must NOT pull in Dec 23.
+    assert.deepEqual(JSON.parse(insights.url.searchParams.get("time_range")!), { since: "2026-12-24", until: "2026-12-25" });
+    assert.deepEqual(r.meta, { state: "connected", accountTimezone: "America/Los_Angeles" });
+  });
+
+  it("'Today' is one day", async () => {
+    fakeMeta(healthyMeta);
+    await getCombinedAdSpend(new Date("2026-12-25T05:00:00Z"), new Date("2026-12-25T19:00:00Z"));
+    const insights = metaCalls.find((c) => c.url.pathname.endsWith("/insights"))!;
+    assert.deepEqual(JSON.parse(insights.url.searchParams.get("time_range")!), { since: "2026-12-25", until: "2026-12-25" });
   });
 
   it("expired token: falls back to manual entries (Meta ones included), flags renewal, doesn't throw", async () => {
