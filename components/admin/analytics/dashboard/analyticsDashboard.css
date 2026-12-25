@@ -1,0 +1,325 @@
+/* Analytics Dashboard (Admin -> Analytics, top section), following the
+   approved mockup: color-coded metric cards with big bold numbers, bar
+   charts for the funnel and lead sources, and the campaign table. Lives
+   inside the existing admin shell; only styles the page content. */
+
+.adash {
+  margin-bottom: 40px;
+}
+
+/* --- Metric cards --- */
+.adash-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.adash-kpi {
+  border-radius: 18px;
+  padding: 20px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+}
+
+.adash-kpi--red { background: #fdeaea; }
+.adash-kpi--amber { background: #fdf3e1; }
+.adash-kpi--green { background: #e7f7e9; }
+.adash-kpi--purple { background: #f1e9fd; }
+
+.adash-kpi-icon { line-height: 0; margin-bottom: 6px; }
+.adash-kpi--red .adash-kpi-icon { color: #e3241b; }
+.adash-kpi--amber .adash-kpi-icon { color: #e09612; }
+.adash-kpi--green .adash-kpi-icon { color: #23a832; }
+.adash-kpi--purple .adash-kpi-icon { color: #8b3fe6; }
+
+.adash-kpi-label {
+  font-size: 19px;
+  font-weight: 800;
+  color: #111827;
+  letter-spacing: -0.2px;
+}
+
+.adash-kpi-value {
+  font-size: 56px;
+  line-height: 1.05;
+  font-weight: 900;
+  letter-spacing: -1.5px;
+  color: #0b0b0f;
+  margin: 6px 0 10px;
+  font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.adash-kpi-value--muted {
+  font-size: 24px;
+  letter-spacing: -0.2px;
+  color: #6b7280;
+  margin: 22px 0 18px;
+}
+
+.adash-pill {
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 14px;
+  font-weight: 800;
+  text-decoration: none;
+}
+.adash-kpi--red .adash-pill { color: #c81d15; border: 1px solid #f6c3c0; }
+.adash-kpi--amber .adash-pill { color: #b46e00; border: 1px solid #f3d9a6; }
+.adash-kpi--green .adash-pill { color: #16801f; border: 1px solid #bfe6c4; }
+.adash-kpi--purple .adash-pill { color: #6d28d9; border: 1px solid #d9c6f8; }
+
+.adash-kpi-note {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b7280;
+}
+
+/* --- Cards --- */
+.adash-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.adash-card {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 16px;
+  padding: 18px 20px 20px;
+  min-width: 0;
+}
+
+.adash-card-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.3px;
+  color: #0f172a;
+  margin: 0 0 16px;
+}
+
+.adash-card-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #e3241b;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* --- Bars --- */
+.adash-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.adash-bar-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 12px;
+}
+
+.adash-bar-label {
+  font-size: 16px;
+  font-weight: 800;
+  color: #111827;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.adash-bar-track {
+  height: 24px;
+  border-radius: 7px;
+  background: #e9e9ec;
+  overflow: hidden;
+}
+
+.adash-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 7px;
+}
+
+.adash-bar-value {
+  font-size: 21px;
+  font-weight: 900;
+  color: #0b0b0f;
+  font-variant-numeric: tabular-nums;
+}
+
+.adash-bar-value.adash-bar-value--muted {
+  font-size: 13px;
+  font-weight: 700;
+  color: #6b7280;
+  white-space: nowrap;
+}
+
+/* --- Campaign table --- */
+.adash-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.adash-table th {
+  text-align: left;
+  font-size: 15px;
+  font-weight: 800;
+  color: #111827;
+  background: #f1f1f3;
+  padding: 10px 12px;
+}
+.adash-table th:first-child { border-radius: 8px 0 0 8px; }
+.adash-table th:last-child { border-radius: 0 8px 8px 0; }
+
+.adash-table td {
+  padding: 13px 12px;
+  border-bottom: 1px solid #eeeef0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #0b0b0f;
+  font-variant-numeric: tabular-nums;
+}
+
+.adash-table-name { overflow-wrap: anywhere; }
+
+.adash-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 800;
+}
+.adash-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.adash-status--active { background: #e3f7e5; color: #16801f; }
+.adash-status--paused { background: #f1f1f3; color: #6b7280; }
+.adash-status--unverified { background: #f1f1f3; color: #6b7280; }
+.adash-status--unverified::before { background: transparent; border: 1.5px solid currentColor; box-sizing: border-box; }
+
+.adash-flag {
+  display: block;
+  width: max-content;
+  margin-top: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fff4e0;
+  color: #a35c00;
+  border: 1px solid #f3d9a6;
+  font-size: 11px;
+  font-weight: 800;
+  vertical-align: middle;
+  letter-spacing: 0;
+}
+
+.adash-warning {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff8eb;
+  border: 1px solid #f3d9a6;
+  color: #7a4a00;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.adash-muted { color: #6b7280; font-weight: 700; font-size: 14px; }
+.adash-empty { margin: 4px 0 8px; color: #6b7280; font-weight: 600; }
+.adash-footnote { margin: 14px 0 0; font-size: 12px; color: #6b7280; }
+
+/* --- Website Analytics section heading --- */
+.adash-section-title {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: -0.3px;
+  color: #0f172a;
+  margin: 0 0 4px;
+}
+.adash-section-sub {
+  font-size: 14px;
+  color: #6b7280;
+  font-weight: 500;
+  margin: 0 0 18px;
+}
+.adash-section {
+  border-top: 1px solid #e5e7eb;
+  padding-top: 28px;
+}
+
+/* --- Responsive --- */
+@media (max-width: 1100px) {
+  .adash-kpi-value { font-size: 46px; }
+}
+
+@media (max-width: 900px) {
+  .adash-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .adash-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .adash-kpi { padding: 14px 8px; border-radius: 16px; }
+  .adash-kpi-icon svg { width: 26px; height: 26px; }
+  .adash-kpi-label { font-size: 16px; }
+  .adash-kpi-value { font-size: 40px; margin: 4px 0 8px; letter-spacing: -1px; }
+  .adash-kpi-value--muted { font-size: 18px; margin: 14px 0 12px; }
+  .adash-pill { font-size: 12px; padding: 4px 9px; }
+  .adash-card { padding: 16px 14px; }
+  .adash-card-title { font-size: 19px; }
+  .adash-bar-row { grid-template-columns: 104px minmax(0, 1fr) 78px; gap: 8px; }
+  .adash-bar-label { font-size: 14px; }
+  .adash-bar-track { height: 18px; }
+  .adash-bar-value { font-size: 18px; }
+  .adash-bar-value.adash-bar-value--muted { font-size: 12px; }
+
+  /* Campaign rows become cards. */
+  .adash-table thead { display: none; }
+  .adash-table, .adash-table tbody, .adash-table tr, .adash-table td { display: block; width: 100%; }
+  .adash-table tr { border: 1px solid #eeeef0; border-radius: 12px; padding: 6px 12px; margin-bottom: 10px; box-sizing: border-box; }
+  .adash-table td { box-sizing: border-box; }
+  .adash-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid #f3f3f5;
+    padding: 9px 0;
+    font-size: 15px;
+  }
+  .adash-table tr td:last-child { border-bottom: none; }
+  .adash-table td::before {
+    content: attr(data-label);
+    font-size: 13px;
+    font-weight: 700;
+    color: #6b7280;
+    flex-shrink: 0;
+  }
+  .adash-table td.adash-table-name { text-align: right; }
+}
+
+@media (max-width: 380px) {
+  .adash-kpi-value { font-size: 34px; }
+}

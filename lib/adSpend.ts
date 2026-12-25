@@ -64,3 +64,24 @@ export async function getRecentAdSpendEntries(limit = 20): Promise<AdSpendEntryR
   if (error) return [];
   return (data || []) as AdSpendEntryRow[];
 }
+
+/**
+ * Entries (amount + campaign) whose spend_date falls in [start, end), with
+ * the same business-local calendar-day handling as getAdSpendTotal. For the
+ * Analytics Dashboard; null when the entries can't be read, so missing data
+ * shows as unavailable rather than $0.
+ */
+export async function getAdSpendEntriesInRange(
+  start: Date,
+  end: Date
+): Promise<{ amountCents: number; campaignName: string | null; spendDate: string }[] | null> {
+  const admin = createAdminClient();
+  const lastIncludedDay = businessLocalDateString(new Date(end.getTime() - 1));
+  const { data, error } = await admin
+    .from("ad_spend_entries")
+    .select("amount_cents, campaign_name, spend_date")
+    .gte("spend_date", businessLocalDateString(start))
+    .lte("spend_date", lastIncludedDay);
+  if (error) return null;
+  return (data || []).map((r: any) => ({ amountCents: r.amount_cents, campaignName: r.campaign_name ?? null, spendDate: r.spend_date }));
+}
