@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { combineAdSpend, isMetaTokenProblem, metaSpendNote } from "./adSpendCombine";
+import { classifyMetaError, combineAdSpend, metaErrorDetail, metaSpendNote } from "./adSpendCombine";
 
 const manual = [
   { amountCents: 5000, platform: "meta", campaignName: "PYPL", spendDate: "2026-12-24" },
@@ -36,22 +36,30 @@ describe("combineAdSpend", () => {
   });
 
   it("Meta error: falls back to manual entries (including manual Meta) and says so", () => {
-    const r = combineAdSpend(manual, { state: "error", message: "x", tokenProblem: true });
+    const r = combineAdSpend(manual, { state: "error", message: "x", kind: "token" });
     assert.deepEqual([r.totalCents, r.metaCents, r.known], [7700, null, true]);
     assert.match(metaSpendNote(r.meta)!, /renewing/);
   });
 
   it("no data anywhere is unknown, not $0", () => {
     assert.equal(combineAdSpend([], { state: "not_configured" }).known, false);
-    assert.equal(combineAdSpend([], { state: "error", message: "x", tokenProblem: false }).known, false);
+    assert.equal(combineAdSpend([], { state: "error", message: "x", kind: "temporary" }).known, false);
   });
 
   it("notes and token problem codes", () => {
     assert.equal(metaSpendNote({ state: "not_configured" }), null);
     assert.match(metaSpendNote({ state: "connected", accountTimezone: null })!, /synced automatically/);
-    assert.match(metaSpendNote({ state: "error", message: "x", tokenProblem: false })!, /unavailable/);
-    assert.equal(isMetaTokenProblem(190), true);
-    assert.equal(isMetaTokenProblem(4), false);
-    assert.equal(isMetaTokenProblem(null), false);
+    assert.match(metaSpendNote({ state: "error", message: "x", kind: "temporary" })!, /unavailable/);
+    assert.match(metaSpendNote({ state: "error", message: "x", kind: "setup" })!, /can't open this ad account/);
+    assert.equal(metaErrorDetail({ state: "error", message: "Meta error 100/33: x", kind: "setup" }), "Meta error 100/33: x");
+    assert.equal(metaErrorDetail({ state: "connected", accountTimezone: null }), null);
+    assert.equal(classifyMetaError(190, 463), "token");
+    assert.equal(classifyMetaError(200, null), "token");
+    assert.equal(classifyMetaError(10, null), "token");
+    assert.equal(classifyMetaError(100, 33), "setup");
+    assert.equal(classifyMetaError(803, null), "setup");
+    assert.equal(classifyMetaError(100, null), "temporary");
+    assert.equal(classifyMetaError(4, 1504022), "temporary");
+    assert.equal(classifyMetaError(null, null), "temporary");
   });
 });

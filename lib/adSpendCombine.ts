@@ -17,7 +17,10 @@ export type MetaCampaignInfo = { id: string; name: string; effectiveStatus: stri
 export type MetaSpendState =
   | { state: "connected"; accountTimezone: string | null }
   | { state: "not_configured" }
-  | { state: "error"; message: string; tokenProblem: boolean };
+  /** kind: token = token expired/revoked/lacks permission; setup = ad account not found or not shared with the token; temporary = anything else. message = Meta's own error code and text (token scrubbed). */
+  | { state: "error"; message: string; kind: MetaErrorKind };
+
+export type MetaErrorKind = "token" | "setup" | "temporary";
 
 export type SpendLine = { source: "meta" | "manual"; campaignId: string | null; campaignName: string | null; amountCents: number };
 
@@ -43,7 +46,7 @@ export function combineAdSpend(
   meta:
     | { state: "connected"; accountTimezone: string | null; spend: MetaCampaignSpend[]; campaigns: MetaCampaignInfo[] }
     | { state: "not_configured" }
-    | { state: "error"; message: string; tokenProblem: boolean },
+    | { state: "error"; message: string; kind: MetaErrorKind },
 ): CombinedAdSpend {
   const connected = meta.state === "connected";
   const lines: SpendLine[] = [];
@@ -76,7 +79,7 @@ export function combineAdSpend(
     meta.state === "connected"
       ? { state: "connected", accountTimezone: meta.accountTimezone }
       : meta.state === "error"
-        ? { state: "error", message: meta.message, tokenProblem: meta.tokenProblem }
+        ? { state: "error", message: meta.message, kind: meta.kind }
         : { state: "not_configured" };
 
   return {
@@ -92,16 +95,29 @@ export function combineAdSpend(
   };
 }
 
-/** Meta error codes that mean the token itself needs attention (expired, revoked, missing permission). */
-export function isMetaTokenProblem(code: number | null): boolean {
-  return code === 190 || code === 102 || code === 10 || code === 200 || code === 3;
+/**
+ * Sorts a Meta error: 190/102 (expired or invalid token), 10/200/3 and the
+ * 2xx permission range (token lacks permission) -> token; 100 with subcode
+ * 33 ("object does not exist, cannot be loaded due to missing permissions")
+ * or 803 (unknown alias) -> setup (wrong ad account ID, or the ad account
+ * isn't assigned to the system user); anything else -> temporary.
+ */
+export function classifyMetaError(code: number | null, subcode: number | null): MetaErrorKind {
+  if (code === 190 || code === 102 || code === 10 || code === 3 || (code !== null && code >= 200 && code <= 299)) return "token";
+  if ((code === 100 && subcode === 33) || code === 803) return "setup";
+  return "temporary";
 }
 
 /** Short plain-English line for the dashboards; null when there's nothing to say. */
 export function metaSpendNote(meta: MetaSpendState): string | null {
   if (meta.state === "connected") return "Meta spend synced automatically";
-  if (meta.state === "error") return meta.tokenProblem
-      ? "Meta connection needs renewing - showing manual entries only"
-      : "Meta Ads unavailable right now - showing manual entries only";
-  return null;
+  if (meta.state !== "error") return null;
+  if (meta.kind === "token") return "Meta connection needs renewing - showing manual entries only";
+  if (meta.kind === "setup") return "Meta can't open this ad account - showing manual entries only";
+  return "Meta Ads unavailable right now - showing manual entries only";
+}
+
+/** Meta's own error (code and text, token already scrubbed) for admins; null unless there's an error. */
+export function metaErrorDetail(meta: MetaSpendState): string | null {
+  return meta.state === "error" ? meta.message : null;
 }

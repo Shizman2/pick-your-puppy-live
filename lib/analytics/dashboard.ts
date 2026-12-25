@@ -3,7 +3,7 @@ import { createAdminClient } from "../supabase/admin";
 import { getDateWindow, countLandingVisitors, countNewContacts, type DateRangeKey } from "./queries";
 import { LANDING_TEST_ID_PREFIX } from "./constants";
 import { getCombinedAdSpend } from "../adSpend";
-import { metaSpendNote } from "../adSpendCombine";
+import { metaErrorDetail, metaSpendNote } from "../adSpendCombine";
 import { parseLeadSource } from "../leadSource";
 import {
   buildCampaignRows,
@@ -39,6 +39,8 @@ export type AnalyticsDashboard = {
   metaState: "connected" | "not_configured" | "error";
   /** Short explanation shown with Ad Spend (e.g. "Meta spend synced automatically"); null = nothing to say. */
   adSpendNote: string | null;
+  /** Meta's own error code and text when Meta can't be read (admin-only page; token scrubbed). */
+  adSpendErrorDetail: string | null;
   newLeads: number;
   adLeads: number;
   costPerLeadCents: number | null;
@@ -184,6 +186,7 @@ export async function getAnalyticsDashboard(range: DateRangeKey, now = new Date(
     adSpendCents,
     metaState: adSpend.meta.state,
     adSpendNote: metaSpendNote(adSpend.meta),
+    adSpendErrorDetail: metaErrorDetail(adSpend.meta),
     newLeads,
     adLeads,
     costPerLeadCents: costPer(adSpendCents, adLeads),

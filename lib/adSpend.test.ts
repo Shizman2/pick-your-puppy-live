@@ -6,11 +6,12 @@
  */
 import { describe, it, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import * as nodeModule from "node:module";
 
 // next/cache only works inside Next: pass-through here.
-registerHooks({
-  resolve(specifier, context, nextResolve) {
+// registerHooks exists at runtime (Node 22.15+) but isn't in this project's @types/node yet.
+(nodeModule as any).registerHooks({
+  resolve(specifier: string, context: unknown, nextResolve: (s: string, c: unknown) => unknown) {
     if (specifier === "next/cache") return { url: "data:text/javascript,export const unstable_cache = (fn) => fn;", shortCircuit: true };
     return nextResolve(specifier, context);
   },
@@ -113,10 +114,21 @@ describe("getCombinedAdSpend", () => {
     const r = await getCombinedAdSpend(start, end);
     assert.equal(r.meta.state, "error");
     if (r.meta.state === "error") {
-      assert.equal(r.meta.tokenProblem, true);
+      assert.equal(r.meta.kind, "token");
       assert.ok(!r.meta.message.includes(TOKEN));
+      assert.match(r.meta.message, /^Meta error 190 \(OAuthException\): Error validating access token \[hidden\]/);
     }
     assert.deepEqual([r.totalCents, r.metaCents, r.known], [7000, null, true]);
+  });
+
+  it("ad account not found / not shared: setup error with Meta's code and text", async () => {
+    fakeMeta(() => ({ status: 400, body: { error: { message: "Unsupported get request. Object with ID 'act_5214890305202722' does not exist, cannot be loaded due to missing permissions", code: 100, error_subcode: 33, type: "GraphMethodException" } } }));
+    const r = await getCombinedAdSpend(start, end);
+    assert.equal(r.meta.state, "error");
+    if (r.meta.state === "error") {
+      assert.equal(r.meta.kind, "setup");
+      assert.match(r.meta.message, /^Meta error 100\/33 \(GraphMethodException\): Unsupported get request/);
+    }
   });
 
   it("network failure: same fallback", async () => {

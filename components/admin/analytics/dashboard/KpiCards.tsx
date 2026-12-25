@@ -24,6 +24,7 @@ export default function KpiCards({ data }: { data: AnalyticsDashboard }) {
           <div className="adash-kpi-value">{formatMoney(data.adSpendCents)}</div>
         )}
         {data.adSpendNote && <div className="adash-kpi-note">{data.adSpendNote}</div>}
+        {data.adSpendErrorDetail && <div className="adash-kpi-note adash-kpi-note--detail">{data.adSpendErrorDetail}</div>}
       </div>
 
       <div className="adash-kpi adash-kpi--amber">

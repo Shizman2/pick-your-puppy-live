@@ -6,7 +6,7 @@ import type { AdSpendEntryRow } from "./adSpendTypes";
 import { getMetaAccount, getMetaCampaigns, getMetaDailySpend, metaAdsConfig, spendToCents, type MetaError } from "./metaAds";
 import {
   combineAdSpend,
-  isMetaTokenProblem,
+  classifyMetaError,
   type CombinedAdSpend,
   type ManualSpendEntry,
   type MetaCampaignInfo,
@@ -122,7 +122,15 @@ function metaErrorOf(err: unknown): MetaError {
       return JSON.parse(msg.slice("META_ERROR:".length)) as MetaError;
     } catch {}
   }
-  return { code: null, subcode: null, type: "unexpected", message: "Unexpected error reading Meta Ads" };
+  const token = (process.env.META_ADS_ACCESS_TOKEN || "").trim();
+  const clean = (token ? msg.split(token).join("[hidden]") : msg).slice(0, 200);
+  return { code: null, subcode: null, type: "unexpected", message: clean || "Unexpected error reading Meta Ads" };
+}
+
+/** "Meta error 100/33 (OAuthException): ..." - Meta's own code and text, token already scrubbed. */
+function describeMetaError(e: MetaError): string {
+  const code = e.code === null ? "" : ` ${e.code}${e.subcode ? `/${e.subcode}` : ""}`;
+  return `Meta error${code}${e.type ? ` (${e.type})` : ""}: ${e.message}`;
 }
 
 /**
@@ -149,8 +157,9 @@ export async function getCombinedAdSpend(start: Date, end: Date): Promise<Combin
     return combineAdSpend(manual, { state: "connected", accountTimezone: timezone, spend, campaigns });
   } catch (err) {
     const e = metaErrorOf(err);
-    console.error("[adSpend] Meta Ads unavailable:", e.code, e.subcode, e.type);
-    return combineAdSpend(await manualP, { state: "error", message: e.message, tokenProblem: isMetaTokenProblem(e.code) });
+    const message = describeMetaError(e);
+    console.error("[adSpend] Meta Ads unavailable:", message);
+    return combineAdSpend(await manualP, { state: "error", message, kind: classifyMetaError(e.code, e.subcode) });
   }
 }
 

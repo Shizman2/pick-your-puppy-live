@@ -158,6 +158,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: { 
                 <div className="dash2-stat-value">{formatPriceFromCents(scorecard.adSpendCents.value)}</div>
                 <div className="dash2-stat-sub">This period</div>
                 {scorecard.adSpendNote && <div className="dash2-stat-sub">{scorecard.adSpendNote}</div>}
+                {scorecard.adSpendErrorDetail && (
+                  <div className="dash2-stat-sub" style={{ fontSize: 11, wordBreak: "break-word" }}>
+                    {scorecard.adSpendErrorDetail}
+                  </div>
+                )}
                 <ComparisonLine percentChange={scorecard.adSpendCents.percentChange} />
               </div>
             </div>

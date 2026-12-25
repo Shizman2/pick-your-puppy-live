@@ -8,7 +8,7 @@ import {
   type MetricComparison,
 } from "./analytics/queries";
 import { getAdSpendTotal, getCombinedAdSpend } from "./adSpend";
-import { metaSpendNote } from "./adSpendCombine";
+import { metaErrorDetail, metaSpendNote } from "./adSpendCombine";
 import type { SalesGoalRow } from "./goalTypes";
 
 export interface PeriodFinancials {
@@ -172,6 +172,7 @@ export interface ScorecardMetrics {
   /** Meta Ads connection state behind adSpendCents, and a short note to show with it (null = nothing to say). */
   adSpendMetaState: "connected" | "not_configured" | "error";
   adSpendNote: string | null;
+  adSpendErrorDetail: string | null;
 }
 
 /**
@@ -201,6 +202,7 @@ export async function getScorecardMetrics(start: Date, end: Date): Promise<Score
     adSpendCents: computeComparison(adSpendNow.totalCents, adSpendPrev),
     adSpendMetaState: adSpendNow.meta.state,
     adSpendNote: metaSpendNote(adSpendNow.meta),
+    adSpendErrorDetail: metaErrorDetail(adSpendNow.meta),
   };
 }
 

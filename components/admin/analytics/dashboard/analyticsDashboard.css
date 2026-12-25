@@ -326,3 +326,5 @@
 @media (max-width: 380px) {
   .adash-kpi-value { font-size: 34px; }
 }
+
+.adash-kpi-note--detail { font-size: 11px; opacity: 0.85; word-break: break-word; }
