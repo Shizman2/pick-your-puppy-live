@@ -9,7 +9,10 @@
  */
 const PYPL_HOST = [{ type: "host", value: "pickyourpuppylive.com" }];
 const PYPL_WWW_HOST = [{ type: "host", value: "www.pickyourpuppylive.com" }];
-const PYPL_ASSETS = "pypl/(?:og-webinar\\.png|og-start\\.png|bg-texture\\.webp)$|logo-icon\\.png$";
+// The pages' own images and fonts under /pypl/ (one optional subfolder, e.g.
+// /pypl/fonts/), plus the favicon. /pypl/start is a page, not an asset, and
+// never matches (no file extension).
+const PYPL_ASSETS = "pypl/(?:[a-z0-9-]+/)?[a-z0-9-]+\\.(?:png|webp|jpg|woff2)$|logo-icon\\.png$";
 
 const pyplRedirects = [
   { source: "/:path*", has: PYPL_WWW_HOST, destination: "https://pickyourpuppylive.com/:path*", permanent: true },

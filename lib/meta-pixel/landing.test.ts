@@ -42,9 +42,9 @@ test("rendered pages include the pixel script once, in <head>", () => {
     assert.equal((html.match(/connect\.facebook\.net\/en_US\/fbevents\.js/g) || []).length, 1);
     assert.ok(head.includes("2374075143384547"));
   }
-  // Existing edits unchanged: 4 registration buttons and the event date.
-  assert.equal(pageHrefs.filter((h) => h === "https://thepuppyplugs.com/inquire?type=pypl").length, 4);
-  assert.ok(webinarHtml.includes('var EVENT_DATETIME = "2026-12-28T00:00:00.000Z"'));
+  // 3 registration links (live banner, menu, closing banner) and the event date in Eastern time.
+  assert.equal(pageHrefs.filter((h) => h === "https://thepuppyplugs.com/inquire?type=pypl").length, 3);
+  assert.ok(webinarHtml.includes("Sunday • Dec 27, 2026") && webinarHtml.includes("7:00 PM ET"));
 });
 
 test("production: base code, autoConfig off, init, one PageView", () => {
@@ -61,9 +61,9 @@ test("production: base code, autoConfig off, init, one PageView", () => {
 test("Reserve Your Free Seat clicks send WebinarRegistrationClick (not a registration)", () => {
   const r = runScript({ url: "https://pickyourpuppylive.com/", hrefs: pageHrefs });
   const reserve = r.anchors.filter((a) => a.href.includes("/inquire?type=pypl"));
-  assert.equal(reserve.length, 4);
+  assert.equal(reserve.length, 3);
   r.click(reserve[0]);
-  r.click(reserve[3]);
+  r.click(reserve[2]);
   // A click on a child element inside the button still counts.
   r.click({ tagName: "SPAN", parentElement: reserve[1] });
   // Other links do not.
@@ -71,7 +71,7 @@ test("Reserve Your Free Seat clicks send WebinarRegistrationClick (not a registr
   const events = r.queue().filter((c) => c[0] === "trackCustom");
   assert.deepEqual(
     events.map((c) => [c[1], (c[2] as { cta_position: number }).cta_position]),
-    [["WebinarRegistrationClick", 1], ["WebinarRegistrationClick", 4], ["WebinarRegistrationClick", 2]]
+    [["WebinarRegistrationClick", 1], ["WebinarRegistrationClick", 3], ["WebinarRegistrationClick", 2]]
   );
   assert.equal(r.queue().some((c) => c[1] === "CompleteRegistration" || c[1] === "Lead"), false);
 });

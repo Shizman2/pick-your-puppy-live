@@ -1,47 +1,33 @@
-import { START_PAGE_SOURCE, WEBINAR_PAGE_SOURCE } from "./sources.generated";
+import { START_PAGE_SOURCE } from "./sources.generated";
+import { REGISTRATION_URL, webinarPageHtml } from "./webinarPage";
 import { metaPixelLandingScript } from "../meta-pixel/landing";
 import { landingVisitorTrackingScript } from "./visitorTracking";
 
 /**
- * Pick Your Puppy Live landing pages, recovered from the expired GHL funnel
- * and served by this app as standalone HTML documents (outside the Puppy
- * Plugs site layout).
+ * Pick Your Puppy Live landing pages, served by this app as standalone HTML
+ * documents (outside the Puppy Plugs site layout).
  *
- * The custom code is used verbatim. The only edits are:
- *   Webinar page:
- *     - the 4 "Reserve" buttons point at the Puppy Plugs registration screen
- *       instead of the dead GHL /registration form
- *     - the event date comes from the events table, and the date/time text
- *       is shown in Eastern time on every device (the countdown already
- *       targets an absolute instant)
- *     - landing-page visitor tracking, which GHL added from the funnel
- *       settings rather than the custom code - see ./visitorTracking.ts
- *       (/start's custom code already carries its own copy)
- *   Both pages:
- *     - GHL's page wrapper (sections/rows/columns + the CSS that styled
- *       them) is reproduced so spacing matches the live pages exactly
- *     - share images, background texture and favicon are self-hosted
- *     - the Meta Pixel (PageView, Reserve-button clicks, UTM/fbclid
- *       forwarding to the registration page) - see lib/meta-pixel/landing.ts
+ *   "/"      the live showcase registration page - redesigned 2026-12, see
+ *            ./webinarPage.ts (the recovered GHL original is kept in
+ *            pypl-landing/original/ for reference)
+ *   "/start" the evergreen sales page, recovered from the expired GHL funnel.
+ *            Its custom code is used verbatim; GHL's page wrapper (and the
+ *            CSS that styled it) is reproduced so spacing matches the live
+ *            page, and the share image, background texture and favicon are
+ *            self-hosted.
+ *
+ * Both pages carry the Meta Pixel (PageView, Reserve-button clicks,
+ * UTM/fbclid forwarding to the registration page) - see
+ * lib/meta-pixel/landing.ts. "/" also carries the landing visitor tracking
+ * (./visitorTracking.ts); /start's custom code has its own copy.
  */
 
 const SITE_URL = "https://thepuppyplugs.com";
 
-export const PYPL_REGISTRATION_URL = `${SITE_URL}/inquire?type=pypl`;
-const GHL_REGISTRATION_HREF = 'href="https://pickyourpuppylive.com/registration"';
+export const PYPL_REGISTRATION_URL = REGISTRATION_URL;
 
 /** The countdown copy says "ET", so the date/time is always shown in Eastern. */
 const DISPLAY_TIME_ZONE = "America/New_York";
-
-/** Replace an exact substring, failing loudly if the source ever changes. */
-function replaceExact(source: string, find: string, replacement: string, expectedCount: number): string {
-  const parts = source.split(find);
-  const found = parts.length - 1;
-  if (found !== expectedCount) {
-    throw new Error(`pypl-landing: expected ${expectedCount} match(es) for ${JSON.stringify(find.slice(0, 80))}, found ${found}`);
-  }
-  return parts.join(replacement);
-}
 
 // ---------------------------------------------------------------------------
 // GHL page wrapper
@@ -122,43 +108,6 @@ function ghlDocument(meta: HeadMeta, ids: GhlIds, customCode: string, bodyEnd = 
 // Webinar page ("/")
 // ---------------------------------------------------------------------------
 
-const WEBINAR_IDS: GhlIds = {
-  section: "section-zbAjOfLq1W",
-  row: "row-ozGiu6cSVl",
-  col: "col-FbrEavnYo4",
-  code: "custom-code-XMTTORwe6l",
-};
-
-const ORIGINAL_EVENT_LINE = '  var EVENT_DATETIME = "September 16, 2026 19:00:00 GMT-0500";';
-const EVENT_LINE_TOKEN = "__PYPL_EVENT_CONFIG__";
-
-/** Everything except the per-request event date, prepared once per server instance. */
-const WEBINAR_TEMPLATE = (() => {
-  let html = WEBINAR_PAGE_SOURCE;
-  html = replaceExact(html, GHL_REGISTRATION_HREF, `href="${PYPL_REGISTRATION_URL}"`, 4);
-  html = replaceExact(html, ORIGINAL_EVENT_LINE, EVENT_LINE_TOKEN, 1);
-  // Date/time text: format an Eastern wall-clock copy of the date so the
-  // page's existing formatters print Eastern time on any device timezone.
-  html = replaceExact(
-    html,
-    "  var eventDate = new Date(EVENT_DATETIME);\n",
-    "  var eventDate = new Date(EVENT_DATETIME);\n" +
-      "  var eventDisplayDate = (typeof EVENT_ET_PARTS !== 'undefined' && EVENT_ET_PARTS)\n" +
-      "    ? new Date(EVENT_ET_PARTS[0], EVENT_ET_PARTS[1], EVENT_ET_PARTS[2], EVENT_ET_PARTS[3], EVENT_ET_PARTS[4])\n" +
-      "    : eventDate;\n",
-    1,
-  );
-  html = replaceExact(html, "formatEventDate(eventDate)", "formatEventDate(eventDisplayDate)", 1);
-  html = replaceExact(html, "formatEventTime(eventDate)", "formatEventTime(eventDisplayDate)", 1);
-  html = replaceExact(html, "formatShortDate(eventDate)", "formatShortDate(eventDisplayDate)", 1);
-  return ghlDocument(
-    { tabTitle: "Pick Your Puppy Live | The Puppy Plugs", image: "/pypl/og-webinar.png" },
-    WEBINAR_IDS,
-    html,
-    landingVisitorTrackingScript(),
-  );
-})();
-
 /** [year, monthIndex, day, hour, minute] of the instant, in Eastern time. */
 export function easternParts(date: Date): [number, number, number, number, number] {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -175,17 +124,25 @@ export function easternParts(date: Date): [number, number, number, number, numbe
 }
 
 /**
- * @param showAt ISO timestamp from events.show_at. When null (no event row),
- *               the page keeps its original hard-coded date, as on GHL.
+ * The live showcase registration page (2026-12 redesign - see
+ * ./webinarPage.ts). It replaces the recovered GHL page; the original code
+ * stays in pypl-landing/original/ for reference.
+ *
+ * @param showAt ISO timestamp from events.show_at, shown in Eastern time.
+ *               When null (no event row), the page says the next date is
+ *               coming soon.
  */
 export function renderWebinarPage(showAt: string | null): string {
-  const date = showAt ? new Date(showAt) : null;
-  const config =
-    date && !Number.isNaN(date.getTime())
-      ? `  var EVENT_DATETIME = ${JSON.stringify(date.toISOString())};\n` +
-        `  var EVENT_ET_PARTS = ${JSON.stringify(easternParts(date))}; // Eastern wall-clock time, for display`
-      : ORIGINAL_EVENT_LINE;
-  return WEBINAR_TEMPLATE.replace(EVENT_LINE_TOKEN, () => config);
+  return webinarPageHtml({
+    showAt,
+    head:
+      headTags({
+        tabTitle: "Pick Your Puppy Live | The Puppy Plugs",
+        description: "Meet real puppies live, ask questions in real time, and buy with confidence. Reserve your free spot for our next live puppy showcase.",
+        image: "/pypl/og-webinar.png",
+      }) + metaPixelLandingScript(),
+    bodyEnd: landingVisitorTrackingScript(),
+  });
 }
 
 // ---------------------------------------------------------------------------

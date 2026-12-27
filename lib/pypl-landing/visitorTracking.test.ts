@@ -91,11 +91,11 @@ test("a returning visitor (same storage key as /start and the old GHL page) keep
 test("adds pp_lv to the Reserve links only, keeping their other parameters", () => {
   const hrefs = pageHrefs(renderWebinarPage(SHOW_AT));
   const reserve = hrefs.filter((h) => h.startsWith("https://thepuppyplugs.com/inquire?type=pypl"));
-  assert.equal(reserve.length, 4);
+  assert.equal(reserve.length, 3);
   const r = run({ url: "https://pickyourpuppylive.com/", hrefs: [...hrefs, "https://example.com/x"] });
   const out = r.hrefs.map((h) => new URL(h));
   const tpp = out.filter((u) => u.hostname === "thepuppyplugs.com");
-  assert.ok(tpp.length >= 4);
+  assert.ok(tpp.length >= 3);
   for (const u of tpp) assert.equal(u.searchParams.get("pp_lv"), "11111111-2222-4333-8444-555555555555");
   for (const u of tpp.filter((u) => u.pathname === "/inquire")) assert.equal(u.searchParams.get("type"), "pypl");
   for (const u of out.filter((u) => u.hostname !== "thepuppyplugs.com")) assert.equal(u.searchParams.get("pp_lv"), null);
