@@ -4,6 +4,8 @@ import type { ContactBadge, ContactRow, InquiryType, NoteRow, TimelineEventRow }
 import { activeInquiryIdsFor, badgesForContact, type InquiryForBadges } from "./contactBadges";
 import { SOURCE_LABEL } from "./messageSource";
 import { isUnreadInbound } from "./unread";
+import { getKeywordActivity } from "./contactsList";
+import { inboxCategoriesFor, type InboxCategory } from "./inboxCategories";
 
 export interface MessageRow {
   id: string;
@@ -40,6 +42,8 @@ export interface MessageCenterListItem {
   leadScore: number;
   status: ContactRow["status"];
   unreadCount: number;
+  /** Lead categories for the inbox filters (lib/inboxCategories.ts) - a contact can be in several. */
+  categories: InboxCategory[];
 }
 
 export interface MessageCenterDetail {
@@ -91,6 +95,7 @@ export async function getMessageCenterData(): Promise<MessageCenterData> {
     { data: timelineData, error: timelineError },
     { data: notesData, error: notesError },
     { data: messagesData, error: messagesError },
+    keywordActivity,
   ] = await Promise.all([
     admin
       .from("inquiries")
@@ -109,6 +114,9 @@ export async function getMessageCenterData(): Promise<MessageCenterData> {
       .select("*")
       .in("contact_id", contactIds)
       .order("created_at", { ascending: true }),
+    // PUPPY keyword texts (Text Leads). If they can't be read, the inbox
+    // still loads, just without that category.
+    getKeywordActivity(admin),
   ]);
 
   if (inquiriesError) throw new Error(inquiriesError.message);
@@ -152,10 +160,16 @@ export async function getMessageCenterData(): Promise<MessageCenterData> {
       contactInterests
     );
     const badges = badgesForContact(contactInquiries as InquiryForBadges[], activeInquiryIds);
+    const keyword = keywordActivity.get(contact.id) ?? null;
+    const categories = inboxCategoriesFor({
+      inquiryTypes: contactInquiries.filter((i) => activeInquiryIds.has(i.id)).map((i) => i.inquiry_type),
+      keywordTextCount: keyword?.count ?? 0,
+    });
 
+    const inquirySources = Array.from(new Set(contactInquiries.map((i) => SOURCE_LABEL[i.inquiry_type])));
     const sources =
-      contactInquiries.length > 0
-        ? Array.from(new Set(contactInquiries.map((i) => SOURCE_LABEL[i.inquiry_type])))
+      inquirySources.length > 0 || keyword
+        ? [...inquirySources, ...(keyword ? ["PUPPY Text"] : [])]
         : ["Manually added"];
 
     const unreadCount = contactMessages.filter(isUnreadInbound).length;
@@ -186,18 +200,23 @@ export async function getMessageCenterData(): Promise<MessageCenterData> {
     const newestInquiryAt = contactInquiries.length > 0 ? contactInquiries[contactInquiries.length - 1].created_at : null;
     const hasInquiriesSinceClear =
       contactInquiries.length > 0 && (!clearedAt || (newestInquiryAt !== null && newestInquiryAt > clearedAt));
+    // A PUPPY keyword text is a lead too (Text Leads), even with no form
+    // submission or message - same clear rule as inquiries.
+    const hasKeywordTextSinceClear =
+      keyword !== null && (!clearedAt || Date.parse(keyword.lastAt) > Date.parse(clearedAt));
 
-    if (contactMessages.length > 0 || hasInquiriesSinceClear) {
+    if (contactMessages.length > 0 || hasInquiriesSinceClear || hasKeywordTextSinceClear) {
       list.push({
         contactId: contact.id,
         contactName: contact.display_name || `${contact.first_name} ${contact.last_name || ""}`.trim(),
         badges,
         sources,
-        receivedAt: contactInquiries[0]?.created_at || contact.created_at,
+        receivedAt: contactInquiries[0]?.created_at || keyword?.firstAt || contact.created_at,
         lastActivityAt: contact.last_activity_at,
         leadScore: contact.lead_score,
         status: contact.status,
         unreadCount,
+        categories,
       });
     }
 

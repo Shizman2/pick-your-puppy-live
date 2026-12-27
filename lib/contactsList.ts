@@ -9,9 +9,10 @@ import { summarizeKeywordActivity, type KeywordActivity, type KeywordEventRow } 
  * PUPPY keyword texts per contact (roezan_keyword_events, supabase/046).
  * Read in pages so it keeps working past the API's 1,000-row default. If
  * the table can't be read, the Contacts list still loads, just without
- * keyword activity.
+ * keyword activity. Also used by the Message Center's Text Leads filter
+ * (lib/messageCenter.ts).
  */
-async function getKeywordActivity(admin: ReturnType<typeof createAdminClient>): Promise<Map<string, KeywordActivity>> {
+export async function getKeywordActivity(admin: ReturnType<typeof createAdminClient>): Promise<Map<string, KeywordActivity>> {
   const rows: KeywordEventRow[] = [];
   const PAGE = 1000;
   for (let from = 0; ; from += PAGE) {

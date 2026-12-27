@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { MessageCenterData, MessageCenterListItem } from "../../../lib/messageCenter";
@@ -15,6 +15,13 @@ import {
 import { formatPhoneDisplay, phoneTelHref } from "../../../lib/phone";
 import { formValueLabel } from "../../../lib/formValueLabels";
 import { countUnreadConversations } from "../../../lib/unread";
+import {
+  INBOX_FILTERS,
+  inboxFilterCounts,
+  isInboxFilterKey,
+  matchesInboxFilter,
+  type InboxFilterKey,
+} from "../../../lib/inboxCategories";
 import DeleteConfirmModal from "./DeleteConfirmModal";
 
 /** Desktop split-pane still auto-shows the most recent conversation for
@@ -74,6 +81,9 @@ const INQUIRY_TYPE_LABEL: Record<string, string> = {
 
 type PendingDelete = { kind: "single" | "bulk" | "all"; ids: string[] };
 
+/** Remembers the chosen inbox filter while moving between /admin/messages and a conversation (this tab only). */
+const FILTER_STORAGE_KEY = "msgcenter_filter";
+
 export default function MessageCenterClient({ list, detailsByContactId, initialSelectedId }: Props) {
   const router = useRouter();
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId);
@@ -83,6 +93,26 @@ export default function MessageCenterClient({ list, detailsByContactId, initialS
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
   const overflowRef = useRef<HTMLDivElement>(null);
+
+  const [filter, setFilter] = useState<InboxFilterKey>("all");
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(FILTER_STORAGE_KEY);
+      if (isInboxFilterKey(saved)) setFilter(saved);
+    } catch {
+      // Storage unavailable - just start on All.
+    }
+  }, []);
+
+  function selectFilter(key: InboxFilterKey) {
+    setFilter(key);
+    try {
+      window.sessionStorage.setItem(FILTER_STORAGE_KEY, key);
+    } catch {
+      // ignore
+    }
+  }
 
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -186,7 +216,8 @@ export default function MessageCenterClient({ list, detailsByContactId, initialS
   }
 
   function selectAll() {
-    setSelectedIds(new Set(localList.map((i) => i.contactId)));
+    // The conversations in the current filter.
+    setSelectedIds(new Set(visibleList.map((i) => i.contactId)));
   }
 
   async function handleConfirmDelete() {
@@ -239,6 +270,9 @@ export default function MessageCenterClient({ list, detailsByContactId, initialS
   }
 
   const selectedDetail = selectedId ? detailsByContactId[selectedId] : null;
+
+  const filterCounts = useMemo(() => inboxFilterCounts(localList), [localList]);
+  const visibleList = useMemo(() => localList.filter((i) => matchesInboxFilter(i, filter)), [localList, filter]);
 
   useEffect(() => {
     // A direct link (e.g. from Recent Activity or a contact profile)
@@ -336,9 +370,33 @@ export default function MessageCenterClient({ list, detailsByContactId, initialS
         </div>
       </div>
 
+      <div
+        className={`contacts-filters msgcenter-filters${selectedId ? " msgcenter-hide-mobile" : ""}`}
+        role="group"
+        aria-label="Inbox filters"
+      >
+        {INBOX_FILTERS.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            className={`contacts-filter-chip${filter === f.key ? " active" : ""}`}
+            aria-pressed={filter === f.key}
+            onClick={() => selectFilter(f.key)}
+          >
+            {f.label}
+            <span className="contacts-filter-count">{filterCounts[f.key]}</span>
+          </button>
+        ))}
+      </div>
+
       <div className="msgcenter">
         <div className={`msgcenter-list-col${selectedId ? " msgcenter-hide-mobile" : ""}`}>
-          {localList.map((item) => (
+          {visibleList.length === 0 && (
+            <div className="msgcenter-empty-state">
+              No conversations in {INBOX_FILTERS.find((f) => f.key === filter)?.label}.
+            </div>
+          )}
+          {visibleList.map((item) => (
             <div
               key={item.contactId}
               className={`msgcenter-row${selectedId === item.contactId ? " selected" : ""}`}
