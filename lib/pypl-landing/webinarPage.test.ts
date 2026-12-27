@@ -85,7 +85,7 @@ test("videos: the registration intro video (muted autoplay, tap for sound), and 
 
 test("brand assets are self-hosted under /pypl/; the three scams are named", () => {
   const html = renderWebinarPage(null);
-  for (const src of ["/pypl/pypl-logo.webp", "/pypl/hero-yorkie.webp", "/pypl/cta-puppy.webp", "/pypl/mascot-thumbs-up.webp", "/pypl/fonts/montserrat-latin.woff2"]) assert.ok(html.includes(src), src);
+  for (const src of ["/pypl/pypl-logo-horizontal.webp", "/pypl/hero-yorkie.webp", "/pypl/cta-puppy.webp", "/pypl/mascot-thumbs-up.webp", "/pypl/fonts/montserrat-latin.woff2"]) assert.ok(html.includes(src), src);
   // The mascot appears once, in the trust section only.
   assert.equal(html.split("mascot-thumbs-up.webp").length - 1, 1);
   assert.ok(html.indexOf("mascot-thumbs-up.webp") > html.indexOf('class="panel trust"'));

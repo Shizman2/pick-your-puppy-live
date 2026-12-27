@@ -171,7 +171,8 @@ a{color:inherit}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* Header */
-.top{position:sticky;top:0;z-index:20;background:var(--black);display:grid;grid-template-columns:44px 1fr 44px;align-items:center;gap:8px;padding:6px 12px;min-height:64px}
+.top{position:sticky;top:0;z-index:20;background:var(--black);display:grid;grid-template-columns:44px 1fr;align-items:center;gap:8px;padding:3px 12px;min-height:56px}
+.top>span{display:none}
 .menu{position:relative}
 .menu summary{list-style:none;cursor:pointer;color:#fff;font-size:28px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px}
 .menu summary::-webkit-details-marker{display:none}
@@ -181,7 +182,7 @@ a{color:inherit}
 .menu nav a:hover,.menu nav a:focus-visible{background:#f3f3f3}
 .menu nav a.menu-reserve{background:var(--yellow);margin-top:4px}
 .brand{justify-self:center;display:block}
-.brand img{height:52px;width:auto}
+.brand img{display:block;height:min(14vw,54px);width:auto;max-width:100%}
 
 /* Hero */
 .hero{position:relative;padding:10px 14px 2px}
@@ -343,7 +344,8 @@ a{color:inherit}
   body{background:#fff}
   .page{max-width:none}
   .top{grid-template-columns:44px 1fr 44px;padding:8px max(24px,calc((100vw - 1120px)/2))}
-  .brand img{height:60px}
+  .top>span{display:block}
+  .brand img{height:56px}
   .main{max-width:1120px;margin:0 auto;padding:0 24px}
   .hero-band{display:grid;grid-template-columns:1.1fr 1fr;gap:32px;align-items:center;padding:28px 0 10px}
   .hero{padding:0}
@@ -513,7 +515,7 @@ export function webinarPageHtml({ showAt, head, bodyEnd, now = new Date() }: Web
     `<a href="#showcase">Next Live Showcase</a><a href="#scams">Puppy Scams to Avoid</a><a href="#how">What Happens During the Show</a>` +
     `<a href="#bundle">Starter Bundle</a><a href="#families">Real Families</a><a href="#faq">FAQ</a>` +
     `<a class="menu-reserve" href="${REGISTRATION_URL}">Reserve Your Free Spot</a></nav></details>` +
-    `<a class="brand" href="#top" aria-label="Pick Your Puppy Live"><img src="/pypl/pypl-logo.webp" alt="Pick Your Puppy Live" width="520" height="275"></a>` +
+    `<a class="brand" href="#top" aria-label="Pick Your Puppy Live"><img src="/pypl/pypl-logo-horizontal.webp" alt="Pick Your Puppy Live" width="960" height="200"></a>` +
     `<span aria-hidden="true"></span>` +
     `</header>` +
     `<main class="main" id="top">` +
