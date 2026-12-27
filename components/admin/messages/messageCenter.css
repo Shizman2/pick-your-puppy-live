@@ -462,19 +462,50 @@
     display: none;
   }
 
-  /* One swipeable row of chips. */
+  /* All six filters visible at once: 3 columns x 2 rows, count above label. */
   .msgcenter-filters {
-    flex-wrap: nowrap;
-    -webkit-overflow-scrolling: touch;
-    scroll-snap-type: x proximity;
-    margin-left: -16px;
-    margin-right: -16px;
-    padding-left: 16px;
-    padding-right: 16px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    overflow: visible;
+    margin-bottom: 14px;
+    padding-bottom: 0;
   }
 
   .msgcenter-filters .contacts-filter-chip {
-    flex-shrink: 0;
-    scroll-snap-align: start;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: 58px;
+    padding: 8px 4px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.15;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .msgcenter-filters .contacts-filter-count {
+    order: -1;
+    padding: 0;
+    background: none;
+    font-size: 18px;
+    font-weight: 800;
+    line-height: 1.1;
+    color: var(--color-text);
+  }
+
+  .msgcenter-filters .contacts-filter-chip.active {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: #fff;
+  }
+
+  .msgcenter-filters .contacts-filter-chip.active .contacts-filter-count {
+    background: none;
+    color: #fff;
   }
 }

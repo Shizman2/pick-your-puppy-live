@@ -39,7 +39,7 @@ describe("inbox categories", () => {
   });
 
   it("filter order and keys", () => {
-    assert.deepEqual(INBOX_FILTERS.map((f) => f.label), ["All", "Unread", "Registered", "Puppy Finder", "Puppy Inquiries", "Text Leads"]);
+    assert.deepEqual(INBOX_FILTERS.map((f) => f.label), ["All", "Unread", "Registered", "Puppy Finder", "Inquiries", "Puppy Texts"]);
     assert.ok(isInboxFilterKey("text_leads"));
     assert.ok(!isInboxFilterKey("bogus"));
     assert.ok(!isInboxFilterKey(null));

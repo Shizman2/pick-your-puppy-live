@@ -7,10 +7,10 @@
  *
  *   Registered       a Pick Your Puppy Live registration (inquiry type pypl)
  *   Puppy Finder     a Puppy Finder submission (puppy_finder)
- *   Puppy Inquiries  asked about a specific puppy: the puppy page inquiry
+ *   Inquiries        asked about a specific puppy: the puppy page inquiry
  *                    form (puppy_interest) or a reservation request
  *                    (puppy_reservation)
- *   Text Leads       texted the PUPPY keyword (roezan_keyword_events)
+ *   Puppy Texts      texted the PUPPY keyword (roezan_keyword_events)
  *
  * Inquiry types are the contact's active ones - the same rule the Contacts
  * list and its badges use (lib/contactBadges.ts activeInquiryIdsFor), so
@@ -28,8 +28,8 @@ export const INBOX_FILTERS: { key: InboxFilterKey; label: string }[] = [
   { key: "unread", label: "Unread" },
   { key: "registered", label: "Registered" },
   { key: "puppy_finder", label: "Puppy Finder" },
-  { key: "puppy_inquiries", label: "Puppy Inquiries" },
-  { key: "text_leads", label: "Text Leads" },
+  { key: "puppy_inquiries", label: "Inquiries" },
+  { key: "text_leads", label: "Puppy Texts" },
 ];
 
 const CATEGORY_BY_INQUIRY_TYPE: Partial<Record<InquiryType, InboxCategory>> = {
